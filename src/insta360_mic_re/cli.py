@@ -1,0 +1,118 @@
+from __future__ import annotations
+
+import argparse
+import json
+from collections.abc import Sequence
+from pathlib import Path
+
+
+COMMANDS = (
+    ("inspect-firmware", "inspect a local firmware container"),
+    ("decode-frame", "decode captured FE EF bytes"),
+    ("prepare-wallpaper", "prepare local E-Ink files"),
+    ("plan-setting", "compare a captured setting snapshot offline"),
+)
+
+
+def build_parser() -> argparse.ArgumentParser:
+    parser = argparse.ArgumentParser(prog="insta360-mic-re")
+    subparsers = parser.add_subparsers(dest="command", required=True)
+    for name, description in COMMANDS:
+        command = subparsers.add_parser(name, help=description)
+        if name == "inspect-firmware":
+            command.add_argument("path", help="local firmware container")
+            command.set_defaults(handler=_inspect_firmware)
+        elif name == "decode-frame":
+            command.add_argument("hex", help="captured frame bytes as hexadecimal")
+            command.add_argument(
+                "--show-payload",
+                action="store_true",
+                help="include privacy-sensitive payload bytes",
+            )
+            command.set_defaults(handler=_decode_frame)
+        elif name == "prepare-wallpaper":
+            command.add_argument("source", help="local source image")
+            command.add_argument("panel", help="new packed panel output")
+            command.add_argument("metadata", help="new 240x240 PNG output")
+            command.add_argument("--fit", choices=("contain", "cover"), default="contain")
+            command.add_argument(
+                "--dither",
+                choices=("floyd-steinberg", "none"),
+                default="floyd-steinberg",
+            )
+            command.set_defaults(handler=_prepare_wallpaper)
+        elif name == "plan-setting":
+            command.add_argument("group", choices=("tx_common", "tx_more"))
+            command.add_argument("snapshot", help="captured group bytes as hexadecimal")
+            command.add_argument("field", help="setting field name")
+            command.add_argument("value", help="proposed semantic value")
+            command.set_defaults(handler=_plan_setting)
+    return parser
+
+
+def _inspect_firmware(args: argparse.Namespace) -> int:
+    from .firmware import inspect_path
+
+    print(json.dumps(inspect_path(Path(args.path)), indent=2, sort_keys=True))
+    return 0
+
+
+def _decode_frame(args: argparse.Namespace) -> int:
+    from .frames import decode_frame
+
+    frame = decode_frame(bytes.fromhex(args.hex))
+    report: dict[str, object] = {
+        "command": f"0x{frame.command:04x}",
+        "sequence": frame.sequence,
+        "segment": frame.segment.name,
+        "payload_bytes": len(frame.payload),
+    }
+    if args.show_payload:
+        report["payload_hex"] = frame.payload.hex(" ")
+    print(json.dumps(report, indent=2, sort_keys=True))
+    return 0
+
+
+def _prepare_wallpaper(args: argparse.Namespace) -> int:
+    from .wallpaper import prepare_wallpaper
+
+    result = prepare_wallpaper(
+        Path(args.source),
+        Path(args.panel),
+        Path(args.metadata),
+        fit=args.fit,
+        dither=args.dither,
+    )
+    print(json.dumps(result, indent=2, sort_keys=True))
+    return 0
+
+
+def _plan_setting(args: argparse.Namespace) -> int:
+    from .settings import Group, plan_change
+
+    group = Group[args.group.upper()]
+    plan = plan_change(group, bytes.fromhex(args.snapshot), args.field, args.value)
+    print(
+        json.dumps(
+            {
+                "group": group.name,
+                "field": plan.field,
+                "before_hex": plan.before.hex(" "),
+                "after_hex": plan.after.hex(" "),
+                "before_value": plan.before_value,
+                "after_value": plan.after_value,
+                "changed_offsets": list(plan.changed_offsets),
+                "device_contacted": plan.device_contacted,
+                "executable": plan.executable,
+            },
+            indent=2,
+            sort_keys=True,
+        )
+    )
+    return 0
+
+
+def main(argv: Sequence[str] | None = None) -> int:
+    args = build_parser().parse_args(argv)
+    handler = getattr(args, "handler", None)
+    return handler(args) if handler else 0

@@ -1,0 +1,20 @@
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[project]
+name = "insta360-mic-re"
+version = "0.1.0"
+description = "offline interoperability research tools for the insta360 mic pro"
+readme = "README.md"
+requires-python = ">=3.11"
+dependencies = ["Pillow>=10.0.0"]
+
+[project.optional-dependencies]
+test = ["pytest>=8.0"]
+
+[project.scripts]
+insta360-mic-re = "insta360_mic_re.cli:main"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/insta360_mic_re"]

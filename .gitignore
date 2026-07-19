@@ -1,0 +1,15 @@
+.venv/
+__pycache__/
+.pytest_cache/
+dist/
+build/
+*.egg-info/
+*.db*
+*.log
+*.apk
+*.bin
+*.fw
+*.dfu
+*.zip
+*.png
+local-inputs/
