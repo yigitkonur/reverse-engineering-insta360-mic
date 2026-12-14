@@ -28,14 +28,14 @@ extension Probe {
         guard !handoffSuppressed, let device = SystemBattery.device(), device.isConnected(),
               let services = device.services as? [IOBluetoothSDPServiceRecord],
               let service = services.first(where: { $0.matchesUUID16(0x1101) }) else {
-            agentReply(id, ["ok": false, "error": "SPP 服务不可用；音频连接保留"]); return
+            agentReply(id, ["ok": false, "error": "SPP service unavailable; audio connection kept"]); return
         }
         var port: BluetoothRFCOMMChannelID = 0
-        guard service.getRFCOMMChannelID(&port) == 0 else { agentReply(id, ["ok": false, "error": "SPP 端口不可用"]); return }
+        guard service.getRFCOMMChannelID(&port) == 0 else { agentReply(id, ["ok": false, "error": "SPP port unavailable"]); return }
         let workflow = SerialPulse(id: id)
         workflow.inputWasRunning = PowerMonitor.usage()["mic_input_running"] as? Bool == true
         serialPulse = workflow; bluetoothOperation = true; serialStream = SerialPacketStream()
-        log("SPP 震动开始：保留音频连接，读取并保护降噪原值。")
+        log("SPP vibrate started: preserving audio connection, reading and protecting original noise reduction.")
         let timer = Timer(timeInterval: 0.05, repeats: true) { [weak self, weak workflow] _ in
             guard let self = self, let workflow = workflow, self.serialPulse === workflow else { return }
             workflow.audioContinuous = workflow.audioContinuous && device.isConnected()
@@ -43,7 +43,7 @@ extension Probe {
             workflow.inputContinuous = workflow.inputContinuous && usage["mic_input_present"] as? Bool == true
             if workflow.inputWasRunning { workflow.runningContinuous = workflow.runningContinuous && usage["mic_input_running"] as? Bool == true }
             if Date().timeIntervalSince(workflow.started) > 5 {
-                self.finishSerialPulse(error: workflow.writeAttempted ? "串口设置恢复未确认；请检查降噪原值" : "串口只读查询超时，未修改设置")
+                self.finishSerialPulse(error: workflow.writeAttempted ? "Serial setting restore unconfirmed; check noise reduction value" : "Serial read-only query timed out; settings unchanged")
             }
         }
         workflow.timer = timer; RunLoop.main.add(timer, forMode: .common)
@@ -54,13 +54,13 @@ extension Probe {
             DispatchQueue.main.async {
                 guard self.serialPulse === workflow else { _ = channel?.close(); return }
                 self.serialProbeChannel = channel
-                if result != 0 { self.finishSerialPulse(error: String(format: "SPP 打开失败：%08X", result)) }
+                if result != 0 { self.finishSerialPulse(error: String(format: "SPP open failed: %08X", result)) }
             }
         }
     }
     func serialPulseOpened(_ channel: IOBluetoothRFCOMMChannel, status: IOReturn) {
         guard let workflow = serialPulse else { return }
-        guard status == 0 else { finishSerialPulse(error: "SPP 连接未成功"); return }
+        guard status == 0 else { finishSerialPulse(error: "SPP connection failed"); return }
         serialProbeChannel = channel; workflow.stage = .baseline
         sendSerialNoise()
     }
@@ -69,8 +69,8 @@ extension Probe {
         var bytes = Array(serialNoiseRequest(value))
         if value != nil { workflow.writeAttempted = true }
         let result = bytes.withUnsafeMutableBytes { channel.writeSync($0.baseAddress, length: UInt16($0.count)) }
-        log("SPP \(value == nil ? "GET noise" : "SET noise=\(value!)")，返回码=\(result)")
-        if result != 0 { finishSerialPulse(error: "SPP 写入失败，恢复状态未确认") }
+        log("SPP \(value == nil ? "GET noise" : "SET noise=\(value!)"), status=\(result)")
+        if result != 0 { finishSerialPulse(error: "SPP write failed; restore status unconfirmed") }
     }
     func handleSerialPulse(_ packet: SerialPacket) {
         guard let workflow = serialPulse, let value = serialNoiseValue(packet) else { return }
@@ -78,10 +78,10 @@ extension Probe {
         case .opening: break
         case .baseline:
             workflow.original = value; workflow.stage = .guardRead
-            log("SPP 降噪原值=\(value)，事务=\(workflow.id)")
+            log("SPP original noise reduction=\(value), tx=\(workflow.id)")
             sendSerialNoise()
         case .guardRead:
-            guard value == workflow.original else { finishSerialPulse(error: "降噪设置同时被其他程序修改，未触发震动"); return }
+            guard value == workflow.original else { finishSerialPulse(error: "Noise reduction changed concurrently; vibrate aborted"); return }
             let proposed: UInt8 = value == 1 ? 2 : 1
             workflow.proposed = proposed; workflow.stage = .changed
             sendSerialNoise(proposed)
@@ -99,7 +99,7 @@ extension Probe {
         case .restored:
             // A notification alone is not a readback. Wait for our explicit GET below.
             if !workflow.awaitingReadback { return }
-            guard value == workflow.original else { finishSerialPulse(error: "降噪原值读回不匹配"); return }
+            guard value == workflow.original else { finishSerialPulse(error: "Restored noise reduction readback mismatch"); return }
             finishSerialPulse(error: nil, restored: true)
         }
     }
@@ -110,15 +110,15 @@ extension Probe {
         let ok = error == nil && restored && audio && workflow.audioContinuous && workflow.inputContinuous && workflow.runningContinuous
         agentReply(workflow.id, ["ok": ok, "transport": "spp", "settings_restored": restored,
             "audio_connected": audio, "audio_continuous": workflow.audioContinuous,
-            "audio_data_continuity_verified": false, "audio_interruption_risk": "SPP 连接可能阻断语音输入，需要关闭串口并重新开启语音输入",
+            "audio_data_continuity_verified": false, "audio_interruption_risk": "SPP connection may interrupt voice input; close serial and re-enable voice input",
             "input_present_continuous": workflow.inputContinuous, "input_was_running": workflow.inputWasRunning,
             "input_running_continuous": workflow.inputWasRunning ? workflow.runningContinuous as Any : NSNull(),
             "elapsed_seconds": Date().timeIntervalSince(workflow.started),
-            "error": error as Any? ?? (ok ? NSNull() : "音频连续性检查未通过")])
+            "error": error as Any? ?? (ok ? NSNull() : "Audio continuity check failed")])
         serialPulse = nil; bluetoothOperation = false
         _ = serialProbeChannel?.close(); serialProbeChannel = nil
-        log(ok ? "PASS：SPP 降噪恢复读回确认，音频连接和输入持续存在。" : "SPP 震动未全部确认：\(error ?? "音频连续性检查失败")")
-        summaryLabel.stringValue = ok ? "设置恢复完成 · 语音可能需重新开启" : error ?? "音频连续性检查失败"
+        log(ok ? "PASS: SPP noise reduction restore verified; audio connection and input remained active." : "SPP vibrate unconfirmed: \(error ?? "Audio continuity check failed")")
+        summaryLabel.stringValue = ok ? "Settings Restored · Voice Input May Need Restart" : error ?? "Audio continuity check failed"
         refreshBatteryDisplay()
     }
 }

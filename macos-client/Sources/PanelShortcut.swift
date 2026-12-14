@@ -3,7 +3,7 @@ import Carbon
 
 /// Registers only a chosen shortcut; does not monitor keystrokes or need Accessibility access.
 final class PanelShortcut {
-    static let labels = ["⌃⌥M", "⌃⌥Space", "⌃⇧M", "停用"]
+    static let labels = ["⌃⌥M", "⌃⌥Space", "⌃⇧M", "Disabled"]
     private var hotKey: EventHotKeyRef?
     private var handler: EventHandlerRef?
     var onToggle: (() -> Void)?
@@ -20,7 +20,7 @@ final class PanelShortcut {
             Unmanaged<PanelShortcut>.fromOpaque(context).takeUnretainedValue().onToggle?()
             return noErr
         }, 1, &event, Unmanaged.passUnretained(self).toOpaque(), &handler)
-        if status != noErr { error = "快捷键事件注册失败（\(status)）" }
+        if status != noErr { error = "Shortcut registration failed (\(status))" }
         else { register() }
     }
     func select(_ index: Int) { UserDefaults.standard.set(index,forKey:"sidebarShortcut"); register() }
@@ -31,7 +31,7 @@ final class PanelShortcut {
         let key = selection == 1 ? UInt32(kVK_Space) : UInt32(kVK_ANSI_M)
         let modifiers = selection == 2 ? UInt32(controlKey | shiftKey) : UInt32(controlKey | optionKey)
         let status = RegisterEventHotKey(key,modifiers,EventHotKeyID(signature:0x4d50524f,id:1),GetApplicationEventTarget(),0,&hotKey)
-        if status != noErr { error = "\(label) 无法注册（\(status)），请在更多设置更换快捷键" }
+        if status != noErr { error = "Unable to register \(label) (\(status)). Choose another shortcut in Settings" }
     }
     deinit { if let key=hotKey {UnregisterEventHotKey(key)};if let handler=handler {RemoveEventHandler(handler)} }
 }

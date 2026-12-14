@@ -99,8 +99,8 @@ class Probe: NSObject, NSApplicationDelegate, CBCentralManagerDelegate, CBPeriph
     var noiseTest = false
     var activeOffset: Int { noiseTest ? 3 : activeField.rawValue }
     var settingName: String {
-        if noiseTest { return "降噪震动实验" }
-        switch activeField { case .childLock: return "童锁"; case .vibration: return "震动反馈"; case .led: return "LED 指示灯" }
+        if noiseTest { return "Noise Reduction Vibration Test" }
+        switch activeField { case .childLock: return "Child Lock"; case .vibration: return "Vibration Feedback"; case .led: return "Status LEDs" }
     }
     var writeAcknowledged = false
     var messageID: UInt16 = 0
@@ -126,18 +126,18 @@ class Probe: NSObject, NSApplicationDelegate, CBCentralManagerDelegate, CBPeriph
         refreshBatteryDisplay()
         systemBatteryTimer = Timer.scheduledTimer(withTimeInterval: 5, repeats: true) { [weak self] _ in self?.refreshBatteryDisplay() }
         window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 840, height: 540), styleMask: [.titled,.closable,.resizable,.miniaturizable], backing: .buffered, defer: false)
-        window.title = "Mic Pro · 音频选择与蓝牙诊断"
+        window.title = "Mic Pro · Audio & Bluetooth Diagnostics"
         window.isReleasedWhenClosed = false
         let root = window.contentView!
-        let label = NSTextField(labelWithString: "蓝牙诊断：连续按三下电源键进入配对模式，提示确认时再单按。")
+        let label = NSTextField(labelWithString: "Bluetooth Diagnostics: Triple-press power to enter pairing mode, then single-press to confirm.")
         label.frame = NSRect(x: 20, y: 492, width: 610, height: 24); root.addSubview(label)
-        let audioButton = NSButton(title: "选择音频输入 / 输出", target: self, action: #selector(showAudioMenu(_:)))
+        let audioButton = NSButton(title: "Select Audio I/O", target: self, action: #selector(showAudioMenu(_:)))
         audioButton.frame = NSRect(x: 640, y: 488, width: 180, height: 32); root.addSubview(audioButton)
-        let scan = NSButton(title: "重新扫描", target: self, action: #selector(rescan))
+        let scan = NSButton(title: "Rescan", target: self, action: #selector(rescan))
         scan.frame = NSRect(x: 20, y: 450, width: 120, height: 32); root.addSubview(scan)
-        queryButton = NSButton(title: "刷新设备与设置", target: self, action: #selector(query))
+        queryButton = NSButton(title: "Refresh Device & Settings", target: self, action: #selector(query))
         queryButton.frame = NSRect(x: 154, y: 450, width: 220, height: 32); queryButton.isEnabled = false; root.addSubview(queryButton)
-        summaryLabel = NSTextField(labelWithString: "蓝牙控制待连接 · 连接后可切换震动反馈")
+        summaryLabel = NSTextField(labelWithString: "Bluetooth control pending · Connect to toggle vibration")
         summaryLabel.frame = NSRect(x: 386, y: 452, width: 440, height: 26)
         root.addSubview(summaryLabel)
         let scroll = NSScrollView(frame: NSRect(x: 20, y: 20, width: 800, height: 414))
@@ -146,9 +146,9 @@ class Probe: NSObject, NSApplicationDelegate, CBCentralManagerDelegate, CBPeriph
         textView.font = NSFont.monospacedSystemFont(ofSize: 12, weight: .regular)
         scroll.documentView = textView; root.addSubview(scroll)
         window.center()
-        log("应用启动（固定签名）；仅连接名称包含 \(DeviceConfig.serialSuffix) 的设备。设置操作将记录写入和读回结果。")
+        log("App launched (stable signature); connecting only to devices containing \(DeviceConfig.serialSuffix). Settings writes and readbacks will be logged.")
         central = CBCentralManager(delegate: self, queue: .main)
-        if DeviceConfig.target == nil {lastActionSummary="尚未配置设备，请参照 README 配置你的 Mic Pro。";DispatchQueue.main.async {[weak self] in self?.showControlPanel()}}
+        if DeviceConfig.target == nil {lastActionSummary="Device not configured. See README to configure your Mic Pro.";DispatchQueue.main.async {[weak self] in self?.showControlPanel()}}
         commandTimer = Timer.scheduledTimer(withTimeInterval: 0.5, repeats: true) { [weak self] _ in
             guard let self = self else { return }
             self.tickAgentBridge()
@@ -168,14 +168,14 @@ class Probe: NSObject, NSApplicationDelegate, CBCentralManagerDelegate, CBPeriph
                 self.showInteractiveTest(); self.interactiveTest?.portSelector.selectItem(at: 1)
                 self.interactiveTest?.holdMode.state = .off; self.interactiveTest?.previewMode()
                 self.interactiveTest?.acknowledgementProbe = true
-                self.interactiveTest?.detail.stringValue = "端口11：腾讯协议应答测试，只发 type2 包，不执行设置或绑定。验证声音连续性时请先开启语音输入。"
+                self.interactiveTest?.detail.stringValue = "Port 11: Tencent protocol ACK test — sends type2 packet only, without changing settings or pairing. Enable voice input first to verify audio continuity."
                 if action.trimmingCharacters(in: .whitespacesAndNewlines) == "candidate-ack-now" { self.interactiveTest?.start() }
             }
             if action.trimmingCharacters(in: .whitespacesAndNewlines) == "interactive-candidate" {
                 self.showInteractiveTest(); self.interactiveTest?.portSelector.selectItem(at: 1)
                 self.interactiveTest?.acknowledgementProbe = false
                 self.interactiveTest?.holdMode.state = .off; self.interactiveTest?.previewMode()
-                self.interactiveTest?.detail.stringValue = "候选端口 11：只连接监听，不发送设置命令。请先重新开启语音输入，再点开始。"
+                self.interactiveTest?.detail.stringValue = "Candidate port 11: connect and listen only; no settings commands sent. Re-enable voice input before clicking Start."
             }
             if action.trimmingCharacters(in: .whitespacesAndNewlines) == "show-menu-popover" { self.toggleMenuPopover() }
             if action.trimmingCharacters(in: .whitespacesAndNewlines) == "show-control-panel" { self.showControlPanel() }
@@ -198,21 +198,21 @@ class Probe: NSObject, NSApplicationDelegate, CBCentralManagerDelegate, CBPeriph
         if let timer = systemBatteryTimer { timer.tolerance=0.25;RunLoop.main.add(timer, forMode: .common) }
     }
     func centralManagerDidUpdateState(_ central: CBCentralManager) {
-        log("CoreBluetooth 状态=\(central.state.rawValue)，授权=\(CBCentralManager.authorization.rawValue)")
-        if central.state == .poweredOn { log("蓝牙控制可用；需要诊断时点击重新扫描。顶部 Mic 菜单可独立选择音频输入和输出。") }
-        if central.state == .unauthorized { log("需要在系统设置 → 隐私与安全性 → 蓝牙，允许 Mic Pro Probe。") }
+        log("CoreBluetooth state=\(central.state.rawValue), authorization=\(CBCentralManager.authorization.rawValue)")
+        if central.state == .poweredOn { log("Bluetooth control ready; click Rescan for diagnostics. Use the menu bar Mic icon to switch audio input and output independently.") }
+        if central.state == .unauthorized { log("Allow Mic Pro Probe in System Settings → Privacy & Security → Bluetooth.") }
     }
     @objc func rescan() {
-        guard DeviceConfig.target != nil else {lastActionSummary="请先运行 scripts/configure-device.py 配置你的 Mic Pro，再重启小工具。";return}
-        guard !handoffSuppressed else { lastActionSummary="请先点击连接回 Mac"; return }
-        guard central.state == .poweredOn else { log("蓝牙尚未可用"); return }
-        if peripheral?.state == .connected { log("目标已经连接"); return }
-        guard peripheral == nil else { log("控制连接正在建立，请稍候"); return }
-        guard !bluetoothOperation else { log("正在切换蓝牙连接，请稍候"); return }
+        guard DeviceConfig.target != nil else {lastActionSummary="Run scripts/configure-device.py to configure your Mic Pro, then relaunch.";return}
+        guard !handoffSuppressed else { lastActionSummary="Click Return to Mac first"; return }
+        guard central.state == .poweredOn else { log("Bluetooth is not ready yet"); return }
+        if peripheral?.state == .connected { log("Target is already connected"); return }
+        guard peripheral == nil else { log("Control connection in progress, please wait"); return }
+        guard !bluetoothOperation else { log("Switching Bluetooth connection, please wait"); return }
         if let device = SystemBattery.device(), device.isConnected() {
             switchingToControl = true; bluetoothOperation = true; bluetoothResult = nil
-            summaryLabel.stringValue = "正在释放音频连接，准备设置控制…"
-            log("进入设置控制前，先断开 Mic Pro 音频蓝牙。")
+            summaryLabel.stringValue = "Releasing audio connection for settings control…"
+            log("Disconnecting Mic Pro classic audio before entering settings control.")
             DispatchQueue.global(qos: .userInitiated).async { [weak self] in
                 let result = device.closeConnection()
                 DispatchQueue.main.async { self?.waitForAudioRelease(result: result) }
@@ -225,14 +225,14 @@ class Probe: NSObject, NSApplicationDelegate, CBCentralManagerDelegate, CBPeriph
         for p in known where p.name?.contains(DeviceConfig.serialSuffix) == true { connect(p); return }
         let cached = UserDefaults.standard.string(forKey: "verifiedPeripheralID") ?? ""
         if let id = UUID(uuidString: cached), let p = central.retrievePeripherals(withIdentifiers: [id]).first, p.name?.contains(DeviceConfig.serialSuffix) == true {
-            log("使用已验证设备标识直连控制通道，避免依赖重新扫描广播。")
+            log("Connecting directly to control channel via verified peripheral ID without rescanning.")
             connect(p); return
         }
-        log("开始扫描 BLE 广播（30 秒）。如仍未发现，请连续按三下电源键。")
+        log("Scanning BLE advertisements (30s). If not found, triple-press the power button.")
         central.scanForPeripherals(withServices: nil, options: [CBCentralManagerScanOptionAllowDuplicatesKey: false])
         scanTimer = Timer.scheduledTimer(withTimeInterval: 30, repeats: false) { [weak self] _ in
             guard let self = self else { return }; self.central.stopScan()
-            if self.peripheral == nil { self.log("扫描结束：没有发现 \(DeviceConfig.serialSuffix) 的 BLE 广播。音频连接不代表控制广播可用；需要设备进入配对模式后重新扫描。") }
+            if self.peripheral == nil { self.log("Scan finished: no BLE advertisements found for \(DeviceConfig.serialSuffix). Audio connection does not imply control advertising; enter pairing mode and rescan.") }
         }
     }
     func waitForAudioRelease(result: IOReturn, attempt: Int = 0) {
@@ -240,15 +240,15 @@ class Probe: NSObject, NSApplicationDelegate, CBCentralManagerDelegate, CBPeriph
             guard let self = self else { return }
             if SystemBattery.device()?.isConnected() != true {
                 self.switchingToControl = false; self.bluetoothOperation = false
-                self.log("音频连接已释放，开始连接设置控制。")
+                self.log("Audio connection released; connecting to settings control.")
                 self.refreshBatteryDisplay(); self.rescan()
             } else if attempt < 19 {
                 self.waitForAudioRelease(result: result, attempt: attempt + 1)
             } else {
                 self.switchingToControl = false; self.bluetoothOperation = false
-                self.bluetoothResult = "音频连接未释放，无法进入设置控制"
+                self.bluetoothResult = "Audio connection did not release; cannot enter settings control"
                 self.summaryLabel.stringValue = self.bluetoothResult!
-                self.log(String(format: "音频释放超时，返回码=%08X", result))
+                self.log(String(format: "Audio release timed out, code=%08X", result))
             }
         }
     }
@@ -260,7 +260,7 @@ class Probe: NSObject, NSApplicationDelegate, CBCentralManagerDelegate, CBPeriph
             if status == 0, self.serialReadProbe {
                 var bytes = Array(serialNoiseRequest())
                 let result = bytes.withUnsafeMutableBytes { channel.writeSync($0.baseAddress, length: UInt16($0.count)) }
-                self.log(String(format:"SPP 只读降噪查询写入=%08X",result))
+                self.log(String(format:"SPP read-only noise reduction query write=%08X",result))
             }
         }
     }
@@ -268,7 +268,7 @@ class Probe: NSObject, NSApplicationDelegate, CBCentralManagerDelegate, CBPeriph
         DispatchQueue.main.async { [weak self] in
             guard let self = self else { return }
             self.log("SPP channel closed callback")
-            if self.serialPulse != nil, channel === self.serialProbeChannel { self.finishSerialPulse(error: "串口连接关闭，恢复状态未确认") }
+            if self.serialPulse != nil, channel === self.serialProbeChannel { self.finishSerialPulse(error: "Serial connection closed; restore state unconfirmed") }
         }
     }
     func rfcommChannelData(_ channel: IOBluetoothRFCOMMChannel!, data pointer: UnsafeMutableRawPointer!, length count: Int) {
@@ -276,7 +276,7 @@ class Probe: NSObject, NSApplicationDelegate, CBCentralManagerDelegate, CBPeriph
         DispatchQueue.main.async { [weak self] in
             guard let self = self else { return }
             for packet in self.serialStream.append(data) {
-                self.log("SPP 控制包：cmd=\(packet.command), data=" + packet.payload.map { String(format: "%02X", $0) }.joined(separator: " "))
+                self.log("SPP control packet: cmd=\(packet.command), data=" + packet.payload.map { String(format: "%02X", $0) }.joined(separator: " "))
                 self.handleSerialPulse(packet)
             }
         }
@@ -285,11 +285,11 @@ class Probe: NSObject, NSApplicationDelegate, CBCentralManagerDelegate, CBPeriph
     func startSerialProbe(asynchronous: Bool = false, readOnly: Bool = false) {
         guard !handoffSuppressed else { return }
         guard pulseWorkflow == nil, !bluetoothOperation, peripheral == nil, let device = SystemBattery.device(), device.isConnected(),
-              let services = device.services as? [IOBluetoothSDPServiceRecord], let service = services.first(where: { $0.matchesUUID16(0x1101) }) else { log("SPP 实验前置条件不满足"); return }
+              let services = device.services as? [IOBluetoothSDPServiceRecord], let service = services.first(where: { $0.matchesUUID16(0x1101) }) else { log("SPP experiment preconditions not met"); return }
         var id: BluetoothRFCOMMChannelID = 0
-        guard service.getRFCOMMChannelID(&id) == 0 else { log("无法读取公布的 SPP 端口"); return }
+        guard service.getRFCOMMChannelID(&id) == 0 else { log("Unable to read advertised SPP port"); return }
         serialReadProbe = readOnly; bluetoothOperation = true
-        log("SPP 只读实验开始：使用已公布端口 \(id)，保留音频连接。")
+        log("SPP read-only experiment started: using advertised port \(id), keeping audio connected.")
         DispatchQueue.global(qos: .userInitiated).async { [weak self] in
             guard let self = self else { return }
             var channel: IOBluetoothRFCOMMChannel?
@@ -300,32 +300,32 @@ class Probe: NSObject, NSApplicationDelegate, CBCentralManagerDelegate, CBPeriph
                 self.serialProbeChannel = channel
                 DispatchQueue.main.asyncAfter(deadline: .now() + 5) {
                     _ = self.serialProbeChannel?.close(); self.serialProbeChannel = nil; self.serialReadProbe = false; self.bluetoothOperation = false
-                    self.log("SPP 实验结束，audio=\(device.isConnected())")
+                    self.log("SPP experiment finished, audio=\(device.isConnected())")
                 }
             }
         }
     }
     func startParallelProbe(bridging: Bool) {
         guard !handoffSuppressed else { return }
-        guard !bridging else { log("Apple 传输桥接选项在 macOS SDK 中明确不可用，未发送此选项。"); return }
+        guard !bridging else { log("Apple transport bridging option is unavailable in macOS SDK; option not sent."); return }
         guard pulseWorkflow == nil, pending.isEmpty, settingsPhase == nil, peripheral == nil, !bluetoothOperation,
-              central.state == .poweredOn, SystemBattery.device()?.isConnected() == true else { log("并行实验需要音频已连接、控制未连接且无其他操作"); return }
+              central.state == .poweredOn, SystemBattery.device()?.isConnected() == true else { log("Parallel experiment requires audio connected, control disconnected, and no active operations"); return }
         let id = UserDefaults.standard.string(forKey: "verifiedPeripheralID") ?? ""
-        guard let uuid = UUID(uuidString: id), let p = central.retrievePeripherals(withIdentifiers: [uuid]).first else { log("并行实验无法获取目标"); return }
+        guard let uuid = UUID(uuidString: id), let p = central.retrievePeripherals(withIdentifiers: [uuid]).first else { log("Parallel experiment unable to retrieve target peripheral"); return }
         parallelBridging = bridging; controlWanted = false; bluetoothOperation = true
         let started = Date(); var previous = ""
-        log("并行实验开始：保留音频，bridging=\(bridging)，不发送主动音频断开。")
+        log("Parallel experiment started: keeping audio, bridging=\(bridging), no active audio disconnect sent.")
         parallelTimer?.invalidate()
         parallelTimer = Timer(timeInterval: 0.5, repeats: true) { [weak self] timer in
             guard let self = self else { timer.invalidate(); return }
             let audio = SystemBattery.device()?.isConnected() == true
             let available = (try? AudioRouting.devices())?.contains(where: { $0.name.contains(DeviceConfig.serialSuffix) && $0.inputChannels > 0 }) == true
             let state = "audio=\(audio),inputPresent=\(available),control=\(self.peripheral?.state.rawValue ?? -1),authorized=\(self.authorized)"
-            if state != previous { self.log("并行观察：" + state); previous = state }
+            if state != previous { self.log("Parallel watch: " + state); previous = state }
             if Date().timeIntervalSince(started) >= 24 {
                 timer.invalidate(); self.parallelTimer = nil; self.parallelBridging = nil; self.bluetoothOperation = false
                 if let p = self.peripheral { self.central.cancelPeripheralConnection(p) }
-                self.log("并行实验结束：" + state)
+                self.log("Parallel experiment finished: " + state)
             }
         }
         if let timer = parallelTimer { RunLoop.main.add(timer, forMode: .common) }
@@ -333,38 +333,38 @@ class Probe: NSObject, NSApplicationDelegate, CBCentralManagerDelegate, CBPeriph
     }
     func centralManager(_ central: CBCentralManager, didDiscover peripheral: CBPeripheral, advertisementData: [String : Any], rssi RSSI: NSNumber) {
         let name = advertisementData[CBAdvertisementDataLocalNameKey] as? String ?? peripheral.name ?? ""
-        if seen.insert(peripheral.identifier).inserted && name.lowercased().contains("insta") { log("发现 \(name)，RSSI=\(RSSI)") }
+        if seen.insert(peripheral.identifier).inserted && name.lowercased().contains("insta") { log("Discovered \(name), RSSI=\(RSSI)") }
         if name.contains(DeviceConfig.serialSuffix) { connect(peripheral) }
     }
     func connect(_ p: CBPeripheral) {
-        guard DeviceConfig.target != nil, SystemBattery.device() != nil, p.name?.contains(DeviceConfig.serialSuffix) == true else { log("目标设备配置/名称不匹配，未连接"); return }
+        guard DeviceConfig.target != nil, SystemBattery.device() != nil, p.name?.contains(DeviceConfig.serialSuffix) == true else { log("Target device config/name mismatch; skipping connection"); return }
         guard !handoffSuppressed else { return }
         guard peripheral == nil else { return }
         central.stopScan(); scanTimer?.invalidate(); peripheral = p; p.delegate = self
         connectionToken = UUID(); let token = connectionToken
-        log("连接目标：\(p.name ?? DeviceConfig.serialSuffix)，BLE ID=\(p.identifier)")
-        summaryLabel.stringValue = "设置控制连接中…"
+        log("Connecting to target: \(p.name ?? DeviceConfig.serialSuffix), BLE ID=\(p.identifier)")
+        summaryLabel.stringValue = "Connecting settings control…"
         central.connect(p, options: nil)
         DispatchQueue.main.asyncAfter(deadline: .now() + 20) { [weak self] in
             guard let self = self, self.connectionToken == token, self.peripheral?.identifier == p.identifier, self.peripheral?.state == .connecting else { return }
-            self.log("连接超时；请确认设备处于配对模式。"); self.central.cancelPeripheralConnection(p)
+            self.log("Connection timed out; verify device is in pairing mode."); self.central.cancelPeripheralConnection(p)
         }
     }
     func centralManager(_ central: CBCentralManager, didConnect peripheral: CBPeripheral) {
         guard !handoffSuppressed else { central.cancelPeripheralConnection(peripheral); return }
         reconnectAttempts = 0
-        log("BLE 已连接；开始发现控制服务"); peripheral.discoverServices([serviceID, batteryServiceID])
+        log("BLE connected; discovering control services"); peripheral.discoverServices([serviceID, batteryServiceID])
     }
     func centralManager(_ central: CBCentralManager, didFailToConnect peripheral: CBPeripheral, error: Error?) {
-        log("连接失败：\(String(describing:error))"); reset(); reconnectControlIfNeeded()
+        log("Connection failed: \(String(describing:error))"); reset(); reconnectControlIfNeeded()
     }
     func centralManager(_ central: CBCentralManager, didDisconnectPeripheral peripheral: CBPeripheral, error: Error?) {
-        log("BLE 已断开：\(String(describing:error))"); reset(); reconnectControlIfNeeded()
+        log("BLE disconnected: \(String(describing:error))"); reset(); reconnectControlIfNeeded()
     }
     func reconnectControlIfNeeded() {
-        guard !handoffSuppressed else { lastActionSummary="请先点击连接回 Mac"; return }
+        guard !handoffSuppressed else { lastActionSummary="Click Return to Mac first"; return }
         guard controlWanted, central.state == .poweredOn, reconnectAttempts < 2 else {
-            if controlWanted { log("控制重连未成功：设备可能没有开放控制广播，需要三按电源键后再连接。") }
+            if controlWanted { log("Control reconnect failed: device may not be advertising control; triple-press power and retry.") }
             return
         }
         reconnectAttempts += 1
@@ -372,21 +372,21 @@ class Probe: NSObject, NSApplicationDelegate, CBCentralManagerDelegate, CBPeriph
         DispatchQueue.main.asyncAfter(deadline: .now() + 2) { [weak self] in
             guard let self = self, !self.handoffSuppressed, self.controlWanted, self.peripheral == nil, self.central.state == .poweredOn,
                   let uuid = UUID(uuidString: id), let p = self.central.retrievePeripherals(withIdentifiers: [uuid]).first else { return }
-            self.log("尝试恢复控制连接（不重发设置写入）。")
+            self.log("Attempting to restore control connection (without re-sending settings writes).")
             self.connect(p)
         }
     }
-    func reset() { batteryTimer?.invalidate(); batteryTimer = nil; batteryCharacteristic = nil; bleBatteryLevel = nil; refreshBatteryDisplay(); summaryLabel.stringValue = "已断开 · 点击重新扫描"; peripheral = nil; writer = nil; receiver = nil; pending.removeAll(); stream = FrameStream(); identity = nil; authorized = false; moreSettings = nil; settingsPhase = nil; originalMore = nil; proposedMore = nil; queryButton.isEnabled = false }
+    func reset() { batteryTimer?.invalidate(); batteryTimer = nil; batteryCharacteristic = nil; bleBatteryLevel = nil; refreshBatteryDisplay(); summaryLabel.stringValue = "Disconnected · Click Rescan"; peripheral = nil; writer = nil; receiver = nil; pending.removeAll(); stream = FrameStream(); identity = nil; authorized = false; moreSettings = nil; settingsPhase = nil; originalMore = nil; proposedMore = nil; queryButton.isEnabled = false }
     func peripheral(_ peripheral: CBPeripheral, didDiscoverServices error: Error?) {
-        if let error = error { log("服务发现失败：\(error)"); return }
+        if let error = error { log("Service discovery failed: \(error)"); return }
         if let battery = peripheral.services?.first(where: { $0.uuid == batteryServiceID }) {
             peripheral.discoverCharacteristics([batteryLevelID], for: battery)
-        } else { log("未提供标准 BLE 电量服务，继续检查其他电量来源。") }
-        guard let service = peripheral.services?.first(where: {$0.uuid == serviceID}) else { log("未找到预期控制服务"); return }
-        log("确认控制服务：\(service.uuid)"); peripheral.discoverCharacteristics([writeID,notifyID], for: service)
+        } else { log("Standard BLE battery service unavailable; checking other battery sources.") }
+        guard let service = peripheral.services?.first(where: {$0.uuid == serviceID}) else { log("Expected control service not found"); return }
+        log("Confirmed control service: \(service.uuid)"); peripheral.discoverCharacteristics([writeID,notifyID], for: service)
     }
     func peripheral(_ peripheral: CBPeripheral, didDiscoverCharacteristicsFor service: CBService, error: Error?) {
-        if let error = error { log("特征发现失败：\(error)"); return }
+        if let error = error { log("Characteristic discovery failed: \(error)"); return }
         if service.uuid == batteryServiceID {
             guard let c = service.characteristics?.first(where: { $0.uuid == batteryLevelID }) else { return }
             batteryCharacteristic = c
@@ -400,17 +400,17 @@ class Probe: NSObject, NSApplicationDelegate, CBCentralManagerDelegate, CBPeriph
             return
         }
         for c in service.characteristics ?? [] {
-            log("特征 \(c.uuid)，properties=\(c.properties.rawValue)")
+            log("Characteristic \(c.uuid), properties=\(c.properties.rawValue)")
             if c.uuid == writeID { writer = c }
             if c.uuid == notifyID { receiver = c }
         }
-        guard let rx = receiver, let tx = writer, rx.properties.contains(.notify), tx.properties.contains(.write) || tx.properties.contains(.writeWithoutResponse) else { log("控制特征拓扑不匹配"); return }
+        guard let rx = receiver, let tx = writer, rx.properties.contains(.notify), tx.properties.contains(.write) || tx.properties.contains(.writeWithoutResponse) else { log("Control characteristic topology mismatch"); return }
         peripheral.setNotifyValue(true, for: rx)
     }
     func peripheral(_ peripheral: CBPeripheral, didUpdateNotificationStateFor characteristic: CBCharacteristic, error: Error?) {
         if characteristic.uuid == batteryLevelID { return }
-        if let error = error { log("通知订阅失败：\(error)"); return }
-        log("通知订阅=\(characteristic.isNotifying)；可进行只读协议验证")
+        if let error = error { log("Notification subscription failed: \(error)"); return }
+        log("Notifications=\(characteristic.isNotifying); ready for read-only protocol checks")
         queryButton.isEnabled = characteristic.isNotifying
         if characteristic.isNotifying { sendRead(command: 0x1009) }
     }
@@ -418,7 +418,7 @@ class Probe: NSObject, NSApplicationDelegate, CBCentralManagerDelegate, CBPeriph
         guard !handoffSuppressed else { return }
         refreshBatteryDisplay()
         if let p = peripheral, p.state == .connected, let c = batteryCharacteristic, c.properties.contains(.read) { p.readValue(for: c) }
-        guard pending.isEmpty, settingsPhase == nil else { log("等待当前查询或设置操作完成"); return }
+        guard pending.isEmpty, settingsPhase == nil else { log("Waiting for current query or settings operation to finish"); return }
         readGroup = 0x1000
         sendRead(command: 0x1009)
     }
@@ -430,34 +430,34 @@ class Probe: NSObject, NSApplicationDelegate, CBCentralManagerDelegate, CBPeriph
         let payload = Data([UInt8(id & 255),UInt8(id >> 8)]) + body
         let bytes: [UInt8] = [0xFE,0xEF,1,UInt8(command & 255),UInt8(command >> 8),0,0,UInt8(payload.count & 255),UInt8(payload.count >> 8)] + payload
         pending[id] = command
-        log(String(format:"%@ command=%04X message=%d", command == 0x1015 ? "设置写入（无自动重试）" : "只读请求",command,id))
+        log(String(format:"%@ command=%04X message=%d", command == 0x1015 ? "Settings write (no auto-retry)" : "Read request",command,id))
         p.writeValue(Data(bytes), for: tx, type: tx.properties.contains(.write) ? .withResponse : .withoutResponse)
         DispatchQueue.main.asyncAfter(deadline: .now() + 8) { [weak self] in
             if self?.pending.removeValue(forKey:id) != nil {
-                self?.log("请求超时；设置写入不会自动重试。")
+                self?.log("Request timed out; settings writes do not auto-retry.")
                 if command == 0x1015 { self?.readAttributes() }
-                else if self?.settingsPhase != nil { self?.log("设置操作暂停：读回失败，原值保存在本地日志"); self?.settingsPhase = nil }
+                else if self?.settingsPhase != nil { self?.log("Settings operation paused: readback failed, original values saved in local log"); self?.settingsPhase = nil }
             }
         }
     }
     func peripheral(_ peripheral: CBPeripheral, didWriteValueFor characteristic: CBCharacteristic, error: Error?) {
-        if let error = error { log("GATT 请求发送错误：\(error)") }
+        if let error = error { log("GATT write error: \(error)") }
     }
     func peripheral(_ peripheral: CBPeripheral, didUpdateValueFor characteristic: CBCharacteristic, error: Error?) {
-        if let error = error { log("通知错误：\(error)"); return }
+        if let error = error { log("Notification error: \(error)"); return }
         guard let value = characteristic.value else { return }
         if characteristic.uuid == batteryLevelID {
-            guard value.count == 1, let level = value.first, level <= 100 else { log("电量响应格式无效"); return }
+            guard value.count == 1, let level = value.first, level <= 100 else { log("Invalid battery response format"); return }
             bleBatteryLevel = Int(level); refreshBatteryDisplay()
-            log("标准 BLE 电量：\(level)%")
+            log("Standard BLE battery: \(level)%")
             return
         }
-        log("收到通知：\(value.map{String(format:"%02X",$0)}.joined(separator:" "))")
+        log("Received notification: \(value.map{String(format:"%02X",$0)}.joined(separator:" "))")
         for frame in stream.append(value) {
-            log(String(format:"帧 command=%04X seq=%04X payload=%d",frame.command,frame.sequence,frame.payload.count))
+            log(String(format:"Frame command=%04X seq=%04X payload=%d",frame.command,frame.sequence,frame.payload.count))
             if frame.command == 0x100E, frame.sequence == 0, frame.payload.count == 38,
                let identity = identity, Data(frame.payload[2..<33]) == identity.prefix(31) {
-                log("收到匹配设备身份的物理确认通知：授权字节=\(frame.payload[34])")
+                log("Received physical confirmation matching device identity: authByte=\(frame.payload[34])")
                 sendRead(command: 0x100D, body: identity)
                 continue
             }
@@ -467,57 +467,57 @@ class Probe: NSObject, NSApplicationDelegate, CBCentralManagerDelegate, CBPeriph
             guard pending[id] == frame.command else { continue }
             pending.removeValue(forKey:id)
             handleResponse(command: frame.command, status: payload[2], body: Data(payload.dropFirst(3)))
-            log("响应已关联 message=\(id)，status=\(payload[2])，body=\(payload.dropFirst(3).map{String(format:"%02X",$0)}.joined(separator:" "))")
+            log("Matched response message=\(id), status=\(payload[2]), body=\(payload.dropFirst(3).map{String(format:"%02X",$0)}.joined(separator:" "))")
         }
     }
     func readAttributes() {
-        guard authorized, let identity = identity else { log("尚未授权，暂停参数查询"); return }
+        guard authorized, let identity = identity else { log("Not authorized yet; pausing attribute read"); return }
         let group = Data([UInt8(readGroup & 255), UInt8((readGroup >> 8) & 255), 0, 0])
-        log("读取已验证设置组 group=\(String(readGroup, radix:16))")
+        log("Reading verified settings group=\(String(readGroup, radix:16))")
         sendRead(command: 0x1014, body: group + identity)
     }
     func handleResponse(command: UInt16, status: UInt8, body: Data) {
         if command == 0x1009 && status == 0 && body.count >= 34 && body[0] == 1 {
             let raw = Data(body[1..<33])
             let serial = String(decoding: raw.dropFirst(16).prefix(while: {$0 != 0}), as: UTF8.self)
-            guard serial.hasSuffix(DeviceConfig.serialSuffix) else { log("身份与 \(DeviceConfig.serialSuffix) 不符，停止查询"); return }
+            guard serial.hasSuffix(DeviceConfig.serialSuffix) else { log("Identity mismatch with \(DeviceConfig.serialSuffix); stopping query"); return }
             identity = raw
-            log("设备身份已核对，开始带身份的授权状态查询")
+            log("Device identity verified; checking authorization status")
             sendRead(command: 0x100D, body: raw)
         }
         if command == 0x1014 {
-            log("参数查询返回：status=\(status)，body 字节数=\(body.count)")
+            log("Attribute query response: status=\(status), body bytes=\(body.count)")
             guard status == 0, let identity = identity,
                   let values = try? settingsResponse(body, identity: identity, group: UInt16(readGroup)) else {
-                log("设置响应不符合已验证格式，停止"); return
+                log("Settings response does not match verified format; stopping"); return
             }
-            log("完整设置已核验：\(values.map{String(format:"%02X",$0)}.joined(separator:" "))")
+            log("Verified full settings: \(values.map{String(format:"%02X",$0)}.joined(separator:" "))")
             if readGroup == 0x1000 { lastInternalRecording = values[0] == 1; lastInternalRecordingAt = Date(); latestCommon = values }
             if readGroup == 0x1012 { moreSettings = values }
             if settingsPhase != nil { handleSettingsRead(values); return }
             if readGroup == 0x1000 {
-                log("Common：录音=\(values[0])，静音=\(values[1])，增益=\(Int8(bitPattern:values[2])) dB，降噪=\(values[3])")
+                log("Common: recording=\(values[0]), mute=\(values[1]), gain=\(Int8(bitPattern:values[2])) dB, noiseReduction=\(values[3])")
                 readGroup = 0x1012; readAttributes()
             } else {
                 refreshMoreSummary(values)
-                log("More：震动反馈=\(values[9] == 1 ? "开启" : "关闭")，32位浮点=\(values[0])，低切=\(values[4])")
+                log("More: vibration=\(values[9] == 1 ? "On" : "Off"), 32-bit float=\(values[0]), lowCut=\(values[4])")
             }
         }
         if command == 0x1015 {
             writeAcknowledged = status == 0 && body.isEmpty
-            log("设置写入 ACK=\(writeAcknowledged)，开始全组读回")
+            log("Settings write ACK=\(writeAcknowledged); reading full group back")
             readAttributes()
         }
         if command == 0x100D {
-            log("授权回复：status=\(status)，body 字节数=\(body.count)")
+            log("Authorization reply: status=\(status), body bytes=\(body.count)")
             if status == 0, body.count == 33, let identity = identity, body.prefix(32) == identity, body[32] == 0 {
                 authorized = true
                 if let p = peripheral { UserDefaults.standard.set(p.identifier.uuidString, forKey: "verifiedPeripheralID") }
-                log("设备授权已确认，开始读取 Common 设置")
+                log("Device authorization confirmed; reading Common settings")
                 readAttributes()
             } else {
-                log("等待设备物理确认；尚未发送设置写入")
-                summaryLabel.stringValue = "等待电源键单按确认"
+                log("Waiting for physical confirmation on device; no settings writes sent")
+                summaryLabel.stringValue = "Press power button once to confirm"
             }
         }
     }
@@ -533,7 +533,7 @@ class Probe: NSObject, NSApplicationDelegate, CBCentralManagerDelegate, CBPeriph
     func beginSettingsChange(field: MoreToggleField, enabled: Bool?, roundtrip: Bool) {
         guard !handoffSuppressed else { return }
         guard authorized, peripheral?.state == .connected, identity != nil, pending.isEmpty, settingsPhase == nil else {
-            log("请先连接并读取麦克风设置，等待当前操作完成"); return
+            log("Connect and read mic settings first, and wait for current operation to finish"); return
         }
         noiseTest = false; activeField = field; desiredEnabled = enabled; roundtripSettings = roundtrip
         originalMore = nil; proposedMore = nil; settingsPhase = .preflight
@@ -542,7 +542,7 @@ class Probe: NSObject, NSApplicationDelegate, CBCentralManagerDelegate, CBPeriph
     @objc func beginNoiseFeedbackTest() {
         guard !handoffSuppressed else { return }
         guard authorized, peripheral?.state == .connected, identity != nil, pending.isEmpty, settingsPhase == nil, moreSettings?[9] == 1 else {
-            log("降噪震动测试需要控制连接已授权且震动反馈已开启"); return
+            log("Noise reduction vibration test requires authorized control connection and vibration enabled"); return
         }
         noiseTest = true; roundtripSettings = true
         originalMore = nil; proposedMore = nil; settingsPhase = .preflight
@@ -550,11 +550,11 @@ class Probe: NSObject, NSApplicationDelegate, CBCentralManagerDelegate, CBPeriph
     }
     func refreshMoreSummary(_ values: Data) {
         guard values.count == 12 else { return }
-        summaryLabel.stringValue = "震动反馈：\(values[9] == 1 ? "开" : "关") · LED：\(values[10] == 1 ? "开" : "关")"
+        summaryLabel.stringValue = "Vibration: \(values[9] == 1 ? "On" : "Off") · LED: \(values[10] == 1 ? "On" : "Off")"
     }
     func writeMore(_ values: Data) {
         guard authorized, let identity = identity, let body = try? (noiseTest ? commonSettingsWriteBody(identity: identity, values: values) : moreSettingsWriteBody(identity: identity, values: values)) else {
-            log("设置写入前校验失败"); settingsPhase = nil; return
+            log("Pre-write settings validation failed"); settingsPhase = nil; return
         }
         writeAcknowledged = false
         sendRead(command: 0x1015, body: body)
@@ -563,32 +563,32 @@ class Probe: NSObject, NSApplicationDelegate, CBCentralManagerDelegate, CBPeriph
         switch settingsPhase {
         case .preflight:
             if !noiseTest && activeField == .childLock && values[9] != 1 {
-                log("童锁震动实验取消：震动反馈未开启。"); settingsPhase = nil; return
+                log("Child lock vibration test cancelled: vibration feedback is off."); settingsPhase = nil; return
             }
             originalMore = values
             let desired = desiredEnabled ?? (values[activeOffset] == 0)
             guard let target = try? (noiseTest ? noiseFeedbackSnapshot(values) : moreToggleSnapshot(values, field: activeField, enabled: desired)) else { settingsPhase = nil; return }
-            guard values != target else { log("\(settingName)已是所选状态"); settingsPhase = nil; return }
+            guard values != target else { log("\(settingName) is already in the target state"); settingsPhase = nil; return }
             proposedMore = target
-            log("\(settingName)：\(values[activeOffset]) → \(target[activeOffset])；另外 \(values.count - 1) 个设置字节保持原值。测试模式=\(roundtripSettings)")
+            log("\(settingName): \(values[activeOffset]) → \(target[activeOffset]); remaining \(values.count - 1) setting bytes unchanged. roundtrip=\(roundtripSettings)")
             settingsPhase = .guardRead; readAttributes()
         case .guardRead:
-            guard values == originalMore, let target = proposedMore else { log("设置在预检后变化，取消写入"); settingsPhase = nil; return }
+            guard values == originalMore, let target = proposedMore else { log("Settings changed after preflight; write cancelled"); settingsPhase = nil; return }
             settingsPhase = .verifyChange; writeMore(target)
         case .verifyChange:
-            guard values == proposedMore else { log("写入未得到预期全组读回，停止；原始组=\(originalMore?.map{String(format:"%02X",$0)}.joined() ?? "未知")"); settingsPhase = nil; return }
-            log("\(settingName)变更已全组读回确认，ACK=\(writeAcknowledged)")
+            guard values == proposedMore else { log("Write readback did not match expected full group; stopping. original=\(originalMore?.map{String(format:"%02X",$0)}.joined() ?? "unknown")"); settingsPhase = nil; return }
+            log("\(settingName) change confirmed by full-group readback, ACK=\(writeAcknowledged)")
             if roundtripSettings {
                 settingsPhase = .restoreGuard
                 if noiseTest {
-                    log("降噪变更已确认，立即读取并恢复原值；不额外等待。")
+                    log("Noise reduction change confirmed; reading and restoring original immediately without extra delay.")
                     readAttributes()
                 } else if activeField == .childLock {
-                    log("\(settingName)：保持 5 秒供触觉观察，然后读取设置并恢复原值；读回成功不代表已经震动。")
+                    log("\(settingName): holding 5s for haptic observation before reading and restoring; readback alone does not confirm vibration.")
                     Timer.scheduledTimer(withTimeInterval: 5, repeats: false) { [weak self] _ in
                         guard let self = self, self.settingsPhase == .restoreGuard else { return }
                         guard self.authorized, self.peripheral?.state == .connected else {
-                            self.log("\(self.settingName)恢复中断：连接已断开，需要重新读取状态。"); self.settingsPhase = nil; return
+                            self.log("\(self.settingName) restore interrupted: disconnected, state must be re-read."); self.settingsPhase = nil; return
                         }
                         self.readAttributes()
                     }
@@ -596,11 +596,11 @@ class Probe: NSObject, NSApplicationDelegate, CBCentralManagerDelegate, CBPeriph
             }
             else { settingsPhase = nil; refreshMoreSummary(values) }
         case .restoreGuard:
-            guard values == proposedMore, let original = originalMore else { log("设置发生变化，暂停恢复"); settingsPhase = nil; return }
+            guard values == proposedMore, let original = originalMore else { log("Settings changed; pausing restore"); settingsPhase = nil; return }
             settingsPhase = .verifyRestore; writeMore(original)
         case .verifyRestore:
-            guard values == originalMore else { log("原值恢复读回不匹配，需要检查日志"); settingsPhase = nil; return }
-            log("PASS：\(settingName)变更及恢复均全组读回确认，其他 \(values.count - 1) 字节一致，恢复 ACK=\(writeAcknowledged)")
+            guard values == originalMore else { log("Original restore readback mismatch; check logs"); settingsPhase = nil; return }
+            log("PASS: \(settingName) change and restore verified by full-group readback; other \(values.count - 1) bytes intact, restore ACK=\(writeAcknowledged)")
             refreshMoreSummary(values)
             if noiseTest { pulseWorkflow?.restored = true }
             settingsPhase = nil
@@ -611,9 +611,9 @@ class Probe: NSObject, NSApplicationDelegate, CBCentralManagerDelegate, CBPeriph
     func setupAudioMenu() {
         statusItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
         statusItem.button?.title = "Mic"
-        statusItem.button?.image = NSImage(systemSymbolName: "mic", accessibilityDescription: "Mic Pro 音频选择")
+        statusItem.button?.image = NSImage(systemSymbolName: "mic", accessibilityDescription: "Mic Pro Audio Routing")
         statusItem.button?.imagePosition = .imageLeading
-        statusItem.button?.toolTip = "分别选择麦克风输入与耳机输出"
+        statusItem.button?.toolTip = "Select microphone input and headphone output independently"
         let menu = NSMenu(); menu.autoenablesItems = false; menu.delegate = self; statusItem.menu = nil
         statusItem.button?.target=self;statusItem.button?.action=#selector(toggleMenuPopover)
         statusItem.button?.sendAction(on:[.leftMouseUp,.rightMouseUp])
@@ -651,19 +651,19 @@ class Probe: NSObject, NSApplicationDelegate, CBCentralManagerDelegate, CBPeriph
         if SystemBattery.device()?.isConnected() != true || handoffSuppressed { batteryPowerReading = nil }
         if SystemBattery.device()?.isConnected() == true, currentBatteryPower == nil { requestFreshBattery() }
         if let reading = currentBatteryPower {
-            batteryLevel = reading.info.percent; lastBatteryLevel = reading.info.percent; batterySource = "设备电池只读"
+            batteryLevel = reading.info.percent; lastBatteryLevel = reading.info.percent; batterySource = "Device Battery Read-Only"
         } else if SystemBattery.device()?.isConnected() == true, Date().timeIntervalSince(helperBatteryAt) < 12, let level = helperBatteryLevel {
-            batteryLevel = level; lastBatteryLevel = level; batterySource = "macOS 独立读取"
+            batteryLevel = level; lastBatteryLevel = level; batterySource = "macOS Helper"
         } else if let level = SystemBattery.micProLevel() {
-            batteryLevel = level; batterySource = "macOS 蓝牙"; lastBatteryLevel = level
+            batteryLevel = level; batterySource = "macOS Bluetooth"; lastBatteryLevel = level
             UserDefaults.standard.set(level, forKey: "lastBatteryLevel")
         } else if SystemBattery.device()?.isConnected() == true, let last = lastBatteryLevel {
-            batteryLevel = last; batteryIsCached = true; batterySource = "macOS 上次读取"
+            batteryLevel = last; batteryIsCached = true; batterySource = "macOS Cached"
         }
         else if peripheral?.state == .connected, let level = bleBatteryLevel { batteryLevel = level; batterySource = "BLE" }
         else { batteryLevel = nil; batterySource = nil }
         updateStatusTitle()
-        if batteryLevel != previous, let level = batteryLevel { log("电量更新：\(level)%，来源=\(batterySource ?? "未知")") }
+        if batteryLevel != previous, let level = batteryLevel { log("Battery updated: \(level)%, source=\(batterySource ?? "Unknown")") }
     }
     func menuNeedsUpdate(_ menu: NSMenu) {
         guard menu === statusItem.menu else { return }
@@ -673,30 +673,30 @@ class Probe: NSObject, NSApplicationDelegate, CBCentralManagerDelegate, CBPeriph
         if let url = URL(string: "x-apple.systempreferences:com.apple.BluetoothSettings") { NSWorkspace.shared.open(url) }
     }
     @objc func toggleControlConnection() {
-        guard !handoffSuppressed else { lastActionSummary="请先点击连接回 Mac"; return }
+        guard !handoffSuppressed else { lastActionSummary="Click Return to Mac first"; return }
         guard settingsPhase == nil, pending.isEmpty, !bluetoothOperation else { return }
         if let p = peripheral, p.state == .connected || p.state == .connecting { controlWanted = false; central.cancelPeripheralConnection(p) }
         else { rescan() }
     }
     @objc func toggleBluetooth() {
-        guard !handoffSuppressed else { lastActionSummary="请先点击连接回 Mac"; return }
+        guard !handoffSuppressed else { lastActionSummary="Click Return to Mac first"; return }
         guard !bluetoothOperation, settingsPhase == nil, pending.isEmpty, let device = SystemBattery.device() else { return }
         let disconnect = device.isConnected()
         bluetoothOperation = true; bluetoothResult = nil
         controlWanted = false
         if let p = peripheral { central.cancelPeripheralConnection(p) }
-        log(disconnect ? "正在断开 Mic Pro 音频蓝牙…" : "正在连接 Mic Pro 音频蓝牙，先释放设置控制通道…")
+        log(disconnect ? "Disconnecting Mic Pro classic Bluetooth audio…" : "Connecting Mic Pro classic Bluetooth audio; releasing settings control first…")
         performClassicConnection(device, disconnect: disconnect, source: "audio-menu")
     }
     func performClassicConnection(_ device: IOBluetoothDevice, disconnect: Bool, source: String, attempt: Int = 0) {
         guard disconnect || !handoffSuppressed else {
-            log("已阻止交接期间的音频重连：source=\(source)")
+            log("Blocked audio reconnect during handoff: source=\(source)")
             replyMacReturn(success:false); return
         }
-        if attempt == 0 { log("经典蓝牙请求：source=\(source)，disconnect=\(disconnect)，suppressed=\(handoffSuppressed)") }
+        if attempt == 0 { log("Classic Bluetooth request: source=\(source), disconnect=\(disconnect), suppressed=\(handoffSuppressed)") }
         if peripheral != nil {
             guard attempt < 25 else {
-                dockConnectRequested=false; bluetoothOperation = false; bluetoothResult = "控制通道尚未断开，请稍后再连接音频"; replyMacReturn(success:false); return
+                dockConnectRequested=false; bluetoothOperation = false; bluetoothResult = "Control channel not yet disconnected; try connecting audio again shortly"; replyMacReturn(success:false); return
             }
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.2) { [weak self] in
                 self?.performClassicConnection(device, disconnect: disconnect, source: source, attempt: attempt + 1)
@@ -716,19 +716,19 @@ class Probe: NSObject, NSApplicationDelegate, CBCentralManagerDelegate, CBPeriph
             guard let self = self else { return }
             let connected = SystemBattery.device()?.isConnected() == true
             if connected == !disconnect {
-                self.lastActionSummary = disconnect ? "Mac 蓝牙已断开" : "Mac 蓝牙已连接 · 可选择麦克风输入"
+                self.lastActionSummary = disconnect ? "Mac Bluetooth disconnected" : "Mac Bluetooth connected · Select mic input"
                 if !disconnect { UserDefaults.standard.removeObject(forKey:"meetingModeRequested");self.replyMacReturn(success:true) }
                 self.dockConnectRequested=false; self.bluetoothOperation = false; self.bluetoothResult = nil
-                self.log(disconnect ? "Mic Pro 蓝牙已断开" : "Mic Pro 蓝牙已连接；可在输入菜单选择麦克风")
+                self.log(disconnect ? "Mic Pro Bluetooth disconnected" : "Mic Pro Bluetooth connected; select microphone in Input menu")
                 self.refreshBatteryDisplay()
             } else if attempt < 9 {
                 self.verifyBluetoothOperation(disconnect: disconnect, result: result, attempt: attempt + 1)
             } else {
                 self.dockConnectRequested=false; self.bluetoothOperation = false
                 self.replyMacReturn(success:false)
-                self.bluetoothResult = "连接未完成：请确认麦克风开机、手机已断开；必要时进入配对模式再试"
+                self.bluetoothResult = "Connection incomplete: ensure mic is powered on and disconnected from phone; enter pairing mode if needed"
                 self.lastActionSummary=self.bluetoothResult
-                self.log(String(format: "蓝牙状态未达到预期，返回码=%08X", result))
+                self.log(String(format: "Bluetooth state did not reach expected target, code=%08X", result))
                 self.refreshBatteryDisplay()
             }
         }
@@ -738,10 +738,10 @@ class Probe: NSObject, NSApplicationDelegate, CBCentralManagerDelegate, CBPeriph
         do {
             try AudioRouting.select(uid: uid, direction: item.tag == 0 ? .input : .output)
             if item.tag == 0 { pulseWorkflow?.inputUID = uid }
-            log("已切换\(item.tag == 0 ? "输入" : "输出")：\(item.title)")
+            log("Switched \(item.tag == 0 ? "input" : "output") to: \(item.title)")
         } catch {
             log(error.localizedDescription)
-            let alert = NSAlert(); alert.messageText = "音频切换失败"; alert.informativeText = error.localizedDescription; alert.runModal()
+            let alert = NSAlert(); alert.messageText = "Audio Switch Failed"; alert.informativeText = error.localizedDescription; alert.runModal()
         }
     }
     @objc func showAudioMenu(_ sender: NSButton) {

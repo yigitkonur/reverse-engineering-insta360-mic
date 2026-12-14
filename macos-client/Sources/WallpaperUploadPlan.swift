@@ -50,20 +50,20 @@ final class WallpaperUploadPlan {
         if state == .data {
             guard frame.command == 0x21,frame.payload.count == 5,waitingACK else { return }
             let seq = Int(little32(frame.payload,0));let flow = frame.payload[4]
-            guard seq == lastSent,flow == 0 else { fail("文件流应答非预期；不自动重发或清除");return }
+            guard seq == lastSent,flow == 0 else { fail("Unexpected file stream ACK; no automatic retry or erase");return }
             waitingACK = false
             if lastSent == count-1 { state = .end }
             return
         }
         guard let pending = pending,frame.command == pending.0,frame.payload.count == 3,little16(frame.payload,0) == pending.1 else { return }
         self.pending = nil
-        guard frame.payload[2] == 0 else { fail("设备拒绝壁纸传输阶段");return }
+        guard frame.payload[2] == 0 else { fail("Device rejected wallpaper upload stage");return }
         if state == .prepare { state = .begin }
         else if state == .begin { state = .data;lastSent = -1;waitingACK = false }
         else if state == .end {
             if type == 2 { type = 3;state = .begin } else { state = .ready }
         }
     }
-    func timeout() { fail("壁纸传输超时，结果可能不确定；不自动重试或假定恢复") }
+    func timeout() { fail("Wallpaper upload timed out; outcome uncertain, no automatic retry or assumed recovery") }
     private func fail(_ value: String) { state = .failed;error = value }
 }

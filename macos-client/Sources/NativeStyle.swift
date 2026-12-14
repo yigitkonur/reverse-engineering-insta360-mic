@@ -20,7 +20,7 @@ enum MicStyle {
     }
     static func bytes(_ count: Int) -> String { ByteCountFormatter.string(fromByteCount:Int64(count),countStyle:.file) }
     static func time(_ seconds: Double) -> String {
-        guard seconds.isFinite,seconds >= 0 else{return "—"};if seconds > 0 && seconds < 1 {return String(format:"%.1f秒",seconds)};let n=Int(seconds)
+        guard seconds.isFinite,seconds >= 0 else{return "—"};if seconds > 0 && seconds < 1 {return String(format:"%.1fs",seconds)};let n=Int(seconds)
         return n >= 3600 ? String(format:"%d:%02d:%02d",n/3600,(n/60)%60,n%60) : String(format:"%d:%02d",n/60,n%60)
     }
     static func configureRoutes(_ popups: [NSPopUpButton]) {

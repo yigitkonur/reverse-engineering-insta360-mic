@@ -68,12 +68,12 @@ extension Probe {
     @objc func observeDiscoveryBroadcasts() { startDiscoveryObservation() }
     func startDiscoveryObservation(id: String? = nil) {
         guard !deviceTransactionBusy, peripheral == nil, !controlWanted, central?.isScanning != true else {
-            log("广播观察拒绝：其他操作或BLE连接进行中；未断开任何连接。")
+            log("Broadcast observation rejected: another operation or BLE connection is active; no connections were disconnected.")
             if let id=id { agentReply(id,["ok":false,"error":"busy_or_ble_active"]) };return
         }
         discoveryObserver?.stop(reason:"replaced_by_new_observation")
         discoveryObserver=nil
-        log("开始60秒BLE广播观察：不会连接设备；名称匹配不代表手机App兼容广播。")
+        log("Starting 60s BLE broadcast observation: will not connect to device; a matching name does not guarantee phone app compatibility.")
         let verified=UserDefaults.standard.string(forKey:"verifiedPeripheralID").flatMap { UUID(uuidString:$0) }
         discoveryObserver=DiscoveryObserver(verifiedIdentifier:verified) { [weak self] report in
             guard let self=self else { return }
@@ -84,7 +84,7 @@ extension Probe {
                 let data=try JSONSerialization.data(withJSONObject:report,options:[.prettyPrinted,.sortedKeys])
                 // Exclusive owner-only creation prevents a transient readable report.
                 guard FileManager.default.createFile(atPath:path.path,contents:data,attributes:[.posixPermissions:0o600]) else { throw CocoaError(.fileWriteUnknown) }
-                self.log("BLE广播观察结束：\(report["stop_reason"] ?? "unknown")，目标广播\(report["target_advertisement_count"] ?? 0)条，其他广播仅计数\(report["other_advertisement_count"] ?? 0)条。报告=\(path.path)；未观察到不证明没有广播。")
+                self.log("BLE broadcast observation finished: \(report["stop_reason"] ?? "unknown"), target advertisements=\(report["target_advertisement_count"] ?? 0), other advertisements (count only)=\(report["other_advertisement_count"] ?? 0). Report=\(path.path); absence of observation does not prove no broadcast.")
                 if let id=id {
                     let reason=report["stop_reason"] as? String ?? "unknown"
                     let completed=["deadline","user_stopped","replaced_by_new_observation"].contains(reason)
@@ -92,7 +92,7 @@ extension Probe {
                                         "error":completed ? NSNull() : reason as Any])
                 }
             } catch {
-                self.log("BLE广播观察报告保存失败：\(error.localizedDescription)")
+                self.log("Failed to save BLE broadcast observation report: \(error.localizedDescription)")
                 if let id=id { self.agentReply(id,["ok":false,"error":"observation_report_write_failed"]) }
             }
         }

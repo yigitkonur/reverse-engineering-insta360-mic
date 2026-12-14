@@ -69,8 +69,8 @@ final class PortableMeetingModePlan {
             if readPlan.state == .failed { fail(readPlan.error ?? "Baseline read failed") }
             if readPlan.state == .ready {
                 baselineCommon = readPlan.common; baselineMore = readPlan.more
-                guard baselineCommon?[0] == 0 else { fail("正在内录，请先停止内录"); return }
-                guard baselineMore?[2] == 0, baselineMore?[7] == 0, baselineMore?[8] == 0 else { fail("循环/自动录音或童锁已开启，请先在设备上关闭"); return }
+                guard baselineCommon?[0] == 0 else { fail("Onboard recording is active; stop recording first"); return }
+                guard baselineMore?[2] == 0, baselineMore?[7] == 0, baselineMore?[8] == 0 else { fail("Loop/auto recording or child lock is enabled; disable it on device first"); return }
                 state = .baselineAttributes
             }
             return
@@ -80,17 +80,17 @@ final class PortableMeetingModePlan {
               UInt16(frame.payload[0]) | UInt16(frame.payload[1]) << 8 == request.message else { return }
         pending = nil
         responses += 1
-        guard frame.payload[2] == 0, let identity = identity else { fail("设备拒绝模式请求"); return }
+        guard frame.payload[2] == 0, let identity = identity else { fail("Device rejected mode switch request"); return }
         let body = Data(frame.payload.dropFirst(3))
         switch state {
         case .baselineAttributes, .gateAttributes, .afterAttributes:
             guard body.count == 55, body.prefix(32) == identity,
                   body[32] == 0x17, body[33] == 0x10, body.suffix(3) == Data([0,0,0]) else {
-                fail("录音属性格式或设备身份不匹配"); return
+                fail("Recording attribute format or device identity mismatch"); return
             }
             let values = Data(body[34..<52])
             guard values[2] == 0, values[3] == 0, values[5] == 0, values[6] == 0 else {
-                fail("内录/暂停/循环/自动清理设置不满足安全切换条件"); return
+                fail("Recording, pause, loop, or auto-cleanup state does not meet safe switch requirements"); return
             }
             if state == .baselineAttributes { baselineAttributes = values; state = .baselineReady }
             else {
@@ -98,14 +98,14 @@ final class PortableMeetingModePlan {
                 if isGate { gateAttributes = values } else { afterAttributes = values }
                 guard let before = baselineAttributes,
                       [2,3,4].allSatisfy({ before[$0] == values[$0] }) else {
-                    fail("保护设置发生变化，已停止切换"); return
+                    fail("Protected settings changed; mode switch stopped"); return
                 }
                 state = isGate ? .requestingMode : .readyToDisconnect
             }
         case .requestingMode:
             guard body.count == 49, body[48] == 0,
                   body.prefix(16) == identity.prefix(16), body[32..<48] == identity[16..<32] else {
-                fail("模式应答格式或设备身份不匹配，状态待确认"); return
+                fail("Mode reply format or device identity mismatch; status unconfirmed"); return
             }
             modeMetadata = body; modeReplyReceived = true; modeReplyTime = now; state = .settling
         case .gateCommon, .gateMore, .afterCommon, .afterMore:
@@ -113,17 +113,17 @@ final class PortableMeetingModePlan {
             let isGate = state == .gateCommon || state == .gateMore
             let group: UInt16 = isCommon ? 0x1000 : 0x1012
             guard let values = try? settingsResponse(body, identity: identity, group: group) else {
-                fail("设置读回格式或身份不匹配，状态待确认"); return
+                fail("Settings readback format or identity mismatch; status unconfirmed"); return
             }
             if isCommon {
                 if isGate { gateCommon = values } else { afterCommon = values }
-                guard values[0] == 0 else { fail("设备已开始内录，已停止切换"); return }
+                guard values[0] == 0 else { fail("Device started onboard recording; mode switch stopped"); return }
                 state = isGate ? .gateMore : .afterMore
             } else {
                 if isGate { gateMore = values } else { afterMore = values }
                 guard values[2] == 0, values[7] == 0, values[8] == 0, let before = baselineMore,
                       [8,9,10].allSatisfy({ before[$0] == values[$0] }) else {
-                    fail("保护设置发生变化，或循环/自动录音/童锁已开启"); return
+                    fail("Protected settings changed, or loop/auto recording or child lock enabled"); return
                 }
                 state = isGate ? .gateAttributes : .afterAttributes
             }
@@ -134,7 +134,7 @@ final class PortableMeetingModePlan {
         if state == .readingBaseline {
             readPlan.timeout()
             if readPlan.state == .failed { fail(readPlan.error ?? "Baseline timeout") }
-        } else if pending != nil { pending = nil; fail("请求超时，未自动重试") }
+        } else if pending != nil { pending = nil; fail("Request timed out; not retried automatically") }
     }
     private func fail(_ message: String) { error = message; state = .failed; pending = nil }
 }

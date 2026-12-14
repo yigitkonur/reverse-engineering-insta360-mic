@@ -25,7 +25,7 @@ final class RecordingListPlan {
     init(preferredFileID: UInt32? = nil, preferredFragment: UInt16? = nil, scanAll: Bool = true, selectedDetailsOnly: Bool = false) {
         self.preferredFileID = preferredFileID; self.preferredFragment = preferredFragment; self.scanAll = scanAll
         self.selectedDetailsOnly = selectedDetailsOnly
-        if selectedDetailsOnly && preferredFileID == nil { state = .failed; error = "单文件详情需要明确录音身份" }
+        if selectedDetailsOnly && preferredFileID == nil { state = .failed; error = "Single-file details require a recording ID" }
     }
     func nextRequest() -> Data? {
         guard pending == nil else { return nil }
@@ -42,18 +42,18 @@ final class RecordingListPlan {
         guard let pending = pending, frame.command == pending.0, frame.sequence >> 14 == 0,
               frame.payload.count >= 3, little16(frame.payload,0) == pending.1 else { return }
         self.pending = nil; responses += 1
-        guard frame.payload[2] == 0 else { fail("录音读取被拒绝，状态=\(frame.payload[2])"); return }
+        guard frame.payload[2] == 0 else { fail("Recording read rejected, status=\(frame.payload[2])"); return }
         let body = Data(frame.payload.dropFirst(3))
         if state == .list {
-            guard body.count >= 6 else { fail("录音列表头不完整"); return }
+            guard body.count >= 6 else { fail("Incomplete recording list header"); return }
             reportedTotal = Int(little16(body,0)); let count = Int(body[4])
-            guard little16(body,2) == 0, body[5] == 0, count <= (scanAll ? pageSize : 5), body.count == 6 + count*8 else { fail("录音列表分页格式未知"); return }
+            guard little16(body,2) == 0, body[5] == 0, count <= (scanAll ? pageSize : 5), body.count == 6 + count*8 else { fail("Unknown recording list page format"); return }
             let page = (0..<count).map { Data(body[(6+$0*8)..<(14+$0*8)]) }
             for entry in page {
-                guard seen.insert(entry).inserted else { fail("设备返回重复分页，停止以免漏列/循环"); return }
+                guard seen.insert(entry).inserted else { fail("Device returned duplicate page; stopping to avoid loop or omissions"); return }
                 entries.append(entry)
             }
-            guard entries.count <= 4096 else { fail("录音索引超过4096条保护上限"); return }
+            guard entries.count <= 4096 else { fail("Recording index exceeded 4,096-entry safety limit"); return }
             offset += count; total = entries.count
             // Probe until an empty page: the header may describe only this index/page.
             if scanAll && count > 0 { return }
@@ -62,14 +62,14 @@ final class RecordingListPlan {
             // Query the selected recording last so its size/CRC cannot belong to another file.
             if let id = preferredFileID {
                 let matches = entries.indices.filter { little32(entries[$0],0) == id && (preferredFragment == nil || little16(entries[$0],6) == preferredFragment) }
-                guard matches.count == 1, let i = matches.first else { fail(matches.isEmpty ? "所选录音/分段已不在索引中" : "同一录音有多个分段，请提供 --fragment"); return }
+                guard matches.count == 1, let i = matches.first else { fail(matches.isEmpty ? "Selected recording/fragment is no longer in index" : "Multiple fragments exist for this recording; specify --fragment"); return }
                 let selected = entries.remove(at:i); entries.append(selected)
             }
             detailIndices = selectedDetailsOnly ? (entries.isEmpty ? [] : [entries.count-1]) : Array(entries.indices)
             state = entries.isEmpty ? .ready : .info
         } else {
-            guard body.count == 72 else { fail("录音详细信息长度未知：\(body.count)"); return }
-            guard little32(body,64) == little32(entries[detailIndices[index]],0) else { fail("录音详细信息身份不匹配"); return }
+            guard body.count == 72 else { fail("Unknown recording metadata length: \(body.count)"); return }
+            guard little32(body,64) == little32(entries[detailIndices[index]],0) else { fail("Recording metadata identity mismatch"); return }
             metadata.append(body); index += 1
             state = index == detailIndices.count ? .ready : .info
         }
@@ -96,6 +96,6 @@ final class RecordingListPlan {
             return item
         }
     }
-    func timeout() { fail("录音只读请求超时，未自动重试") }
+    func timeout() { fail("Recording read-only request timed out; not retried automatically") }
     private func fail(_ message: String) { state = .failed; error = message }
 }

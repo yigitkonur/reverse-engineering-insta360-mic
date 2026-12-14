@@ -93,7 +93,7 @@ final class EdgeDock: NSObject, NSMenuDelegate {
     private let charging=NSTextField(labelWithString:"")
     private let title=NSTextField(labelWithString:"Mic Pro"),details=NSTextField(wrappingLabelWithString:""),value=NSTextField(labelWithString:"")
     private let connection=NSTextField(labelWithString:""),freshness=NSTextField(wrappingLabelWithString:"")
-    private let input=NSPopUpButton(),output=NSPopUpButton(),inputLabel=NSTextField(labelWithString:"输入"),outputLabel=NSTextField(labelWithString:"输出")
+    private let input=NSPopUpButton(),output=NSPopUpButton(),inputLabel=NSTextField(labelWithString:"In"),outputLabel=NSTextField(labelWithString:"Out")
     private var open: NSButton!,disconnect: NSButton!
     private var actionButtons=[DockActionButton]()
     private var lastArtwork=""
@@ -115,7 +115,7 @@ final class EdgeDock: NSObject, NSMenuDelegate {
     }
     init(probe: Probe){
         self.probe=probe;handle=Self.panel(NSSize(width:8,height:124));rail=Self.panel(NSSize(width:64,height:210));card=Self.panel(NSSize(width:284,height:332));super.init()
-        handle.hasShadow=false;handle.title="Mic Pro · 边缘把手";rail.title="Mic Pro · 信息停靠条";card.title="Mic Pro · 状态与音频";card.acceptsKey=true
+        handle.hasShadow=false;handle.title="Mic Pro · Edge Handle";rail.title="Mic Pro · Status Rail";card.title="Mic Pro · Status & Audio";card.acceptsKey=true
         grip.onClick={[weak self] in self?.intent.reveal();self?.wakeTracking();self?.apply()};handle.contentView=grip
         grip.onHover={[weak self] in self?.wakeTracking()}
         grip.onDrag={[weak self] in self?.drag(by:$0,point:$1)};grip.onSettings={[weak self] in self?.settings($0)}
@@ -124,7 +124,7 @@ final class EdgeDock: NSObject, NSMenuDelegate {
         battery.frame=NSRect(x:3,y:127,width:58,height:17);battery.font = .monospacedDigitSystemFont(ofSize:11,weight:.medium);battery.alignment = .center;root.addSubview(battery)
         ring.frame=NSRect(x:11,y:56,width:42,height:42);root.addSubview(ring)
         quota.frame=NSRect(x:3,y:33,width:58,height:20);quota.font = .monospacedDigitSystemFont(ofSize:11,weight:.medium);quota.alignment = .center;root.addSubview(quota)
-        for (y,height,name,selector) in [(123.0,83.0,"Mic Pro：连接或设备详情",#selector(Probe.handleDockMicClick)),(23.0,87.0,"Codex：额度详情",#selector(Probe.showCodexPanel))]{let button=DockActionButton(title:"",target:probe,action:selector);button.onDrag={[weak self] in self?.drag(by:$0,point:$1)};button.onSettings={[weak self] in self?.settings($0)};actionButtons.append(button);button.frame=NSRect(x:3,y:y,width:58,height:height);button.isBordered=false;button.setAccessibilityLabel(name);root.addSubview(button)}
+        for (y,height,name,selector) in [(123.0,83.0,"Mic Pro: Connect or Device Details",#selector(Probe.handleDockMicClick)),(23.0,87.0,"Codex: Quota Details",#selector(Probe.showCodexPanel))]{let button=DockActionButton(title:"",target:probe,action:selector);button.onDrag={[weak self] in self?.drag(by:$0,point:$1)};button.onSettings={[weak self] in self?.settings($0)};actionButtons.append(button);button.frame=NSRect(x:3,y:y,width:58,height:height);button.isBordered=false;button.setAccessibilityLabel(name);root.addSubview(button)}
         let info=MicSurface(frame:NSRect(x:0,y:0,width:284,height:332));info.layer?.cornerRadius=14;info.layer?.borderWidth=1;card.contentView=info
         title.frame=NSRect(x:18,y:290,width:155,height:25);title.font = .systemFont(ofSize:17,weight:.semibold);info.addSubview(title)
         connection.frame=NSRect(x:174,y:293,width:92,height:22);connection.font = .systemFont(ofSize:11);connection.alignment = .right;connection.textColor=MicStyle.green;info.addSubview(connection)
@@ -133,11 +133,11 @@ final class EdgeDock: NSObject, NSMenuDelegate {
         details.frame=NSRect(x:18,y:167,width:248,height:62);details.font = .systemFont(ofSize:11);details.textColor=MicStyle.muted;info.addSubview(details)
         for (popup,label,y,tag) in [(input,inputLabel,124.0,0),(output,outputLabel,85.0,1)]{
             label.frame=NSRect(x:18,y:y+5,width:37,height:19);label.font = .systemFont(ofSize:11);label.textColor=MicStyle.muted;info.addSubview(label)
-            popup.frame=NSRect(x:60,y:y,width:207,height:30);popup.font = .systemFont(ofSize:11);popup.tag=tag;popup.target=probe;popup.action=#selector(Probe.selectPanelAudio(_:));popup.setAccessibilityLabel(tag==0 ? "摘要输入设备" : "摘要输出设备");popup.menu?.delegate=self;info.addSubview(popup)
+            popup.frame=NSRect(x:60,y:y,width:207,height:30);popup.font = .systemFont(ofSize:11);popup.tag=tag;popup.target=probe;popup.action=#selector(Probe.selectPanelAudio(_:));popup.setAccessibilityLabel(tag==0 ? "Summary Input Device" : "Summary Output Device");popup.menu?.delegate=self;info.addSubview(popup)
         }
         freshness.frame=NSRect(x:18,y:43,width:248,height:34);freshness.font = .systemFont(ofSize:10);freshness.textColor=MicStyle.muted;info.addSubview(freshness)
-        open=MicStyle.button("设备详情",in:info,frame:NSRect(x:13,y:12,width:258,height:29),target:self,action:#selector(openDetails),symbol:"sidebar.right")
-        disconnect=MicStyle.button("切到腾讯会议内录",in:info,frame:.zero,target:self,action:#selector(switchMeetingMode),symbol:"record.circle")
+        open=MicStyle.button("Device Details",in:info,frame:NSRect(x:13,y:12,width:258,height:29),target:self,action:#selector(openDetails),symbol:"sidebar.right")
+        disconnect=MicStyle.button("Tencent Meeting Rec",in:info,frame:.zero,target:self,action:#selector(switchMeetingMode),symbol:"record.circle")
         observers.append(NotificationCenter.default.addObserver(forName:NSApplication.didChangeScreenParametersNotification,object:nil,queue:.main){[weak self] _ in self?.place()})
         observers.append(NSWorkspace.shared.notificationCenter.addObserver(forName:NSWorkspace.didWakeNotification,object:nil,queue:.main){[weak self] _ in self?.place()})
         layout();place();refresh();start()
@@ -199,10 +199,10 @@ final class EdgeDock: NSObject, NSMenuDelegate {
     }
     private func settings(_ event:NSEvent){
         let menu=NSMenu();menu.autoenablesItems=false
-        let size=menu.addItem(withTitle:"紧凑显示",action:#selector(toggleCompact),keyEquivalent:"");size.target=self;size.state=compact ? .on : .off
-        let pin=menu.addItem(withTitle:"保持展开",action:#selector(toggleAlways),keyEquivalent:"");pin.target=self;pin.state=always ? .on : .off
-        let reset=menu.addItem(withTitle:"恢复默认位置",action:#selector(resetPosition),keyEquivalent:"");reset.target=self
-        let hint=NSMenuItem(title:"拖动竖条或图标可上下调整位置",action:nil,keyEquivalent:"");hint.isEnabled=false;menu.addItem(hint)
+        let size=menu.addItem(withTitle:"Compact Mode",action:#selector(toggleCompact),keyEquivalent:"");size.target=self;size.state=compact ? .on : .off
+        let pin=menu.addItem(withTitle:"Keep Expanded",action:#selector(toggleAlways),keyEquivalent:"");pin.target=self;pin.state=always ? .on : .off
+        let reset=menu.addItem(withTitle:"Reset Position",action:#selector(resetPosition),keyEquivalent:"");reset.target=self
+        let hint=NSMenuItem(title:"Drag bar or icon vertically to move",action:nil,keyEquivalent:"");hint.isEnabled=false;menu.addItem(hint)
         menu.delegate=self;NSMenu.popUpContextMenu(menu,with:event,for:rail.isVisible ? rail.contentView! : grip)
     }
     @objc func toggleCompact(){UserDefaults.standard.set(!compact,forKey:"edgeDockCompact");layout();place();lastUI = .distantPast;refresh()}
@@ -227,25 +227,25 @@ final class EdgeDock: NSObject, NSMenuDelegate {
         grip.batteryRemaining=connected && !probe.batteryIsCached ? probe.batteryLevel.map{Double($0)} : nil
         grip.quotaRemaining=probe.codexQuota.snapshot?.stale()==false ? probe.codexQuota.snapshot?.windows.first?.remaining : nil;let artwork="\(grip.batteryText)|\(grip.quotaText)|\(grip.batteryRemaining ?? -1)|\(grip.quotaRemaining ?? -1)"
         if artwork != lastArtwork{lastArtwork=artwork;grip.needsDisplay=true}
-        grip.setAccessibilityLabel("Mic 电量 \(grip.batteryText)，\(probe.chargingLabel)，Codex 剩余额度 \(grip.quotaText)。上段为电量，下段为额度；悬停展开，上下拖动调整位置。灰色表示未知或过期；星号表示缓存值。")
+        grip.setAccessibilityLabel("Mic battery \(grip.batteryText), \(probe.chargingLabel), Codex quota remaining \(grip.quotaText). Top bar shows battery, bottom bar shows quota; hover to expand, drag vertically to reposition. Gray indicates unknown or stale; asterisk indicates cached value.")
         if ring.remaining != probe.codexQuota.snapshot?.windows.first?.remaining{ring.remaining=probe.codexQuota.snapshot?.windows.first?.remaining;ring.needsDisplay=true}
         if device.connected != connected || device.recording != recording{device.connected=connected;device.recording=recording;device.needsDisplay=true}
         let path=UserDefaults.standard.string(forKey:"lastVerifiedWallpaperPNG");if path != previewPath {previewPath=path;device.preview=path.flatMap{NSImage(contentsOfFile:$0)};device.needsDisplay=true}
         guard card.isVisible || hoverItem != nil else{return}
         let isQuota=hoverItem==1
         for view in [input,output,inputLabel,outputLabel] {view.isHidden=isQuota}
-        title.stringValue=isQuota ? "Codex" : "Mic Pro";connection.stringValue=isQuota ? (probe.codexQuota.snapshot == nil ? (probe.codexQuota.reading ? "读取中" : "未连接") : probe.codexQuota.snapshot?.stale()==true ? "已过期" : "真实额度") : probe.handoffSuppressed ? (UserDefaults.standard.bool(forKey:"meetingModeRequested") ? "模式待确认" : "已暂停连接") : probe.dockConnectRequested ? "正在连接" : device.connected ? "已连接" : "未连接"
+        title.stringValue=isQuota ? "Codex" : "Mic Pro";connection.stringValue=isQuota ? (probe.codexQuota.snapshot == nil ? (probe.codexQuota.reading ? "Reading…" : "Disconnected") : probe.codexQuota.snapshot?.stale()==true ? "Stale" : "Live Quota") : probe.handoffSuppressed ? (UserDefaults.standard.bool(forKey:"meetingModeRequested") ? "Pending Mode" : "Paused") : probe.dockConnectRequested ? "Connecting" : device.connected ? "Connected" : "Disconnected"
         charging.isHidden=isQuota;charging.stringValue=probe.chargingLabel;charging.textColor=probe.currentBatteryPower?.info.powerType == 1 ? MicStyle.green : MicStyle.muted;charging.toolTip=probe.chargingTooltip
-        value.stringValue=isQuota ? probe.codexQuota.summary : (probe.batteryLevel.map{"\($0)%"} ?? "—");open.title=isQuota ? "额度详情" : device.connected ? "设备详情" : probe.dockConnectRequested ? "正在连接…" : "连接 Mic Pro 蓝牙";open.isEnabled=isQuota || !probe.dockConnectRequested
+        value.stringValue=isQuota ? probe.codexQuota.summary : (probe.batteryLevel.map{"\($0)%"} ?? "—");open.title=isQuota ? "Quota Details" : device.connected ? "Device Details" : probe.dockConnectRequested ? "Connecting…" : "Connect Mic Pro Bluetooth";open.isEnabled=isQuota || !probe.dockConnectRequested
         let ch:CGFloat=compact ? 294 : 352,cw:CGFloat=compact ? 256 : 284
         details.frame=isQuota ? NSRect(x:16,y:90,width:cw-32,height:ch-190) : NSRect(x:16,y:ch-144,width:cw-32,height:52)
-        disconnect.title=probe.meetingModeSession != nil ? "正在切换…" : "切到腾讯会议内录"
+        disconnect.title=probe.meetingModeSession != nil ? "Switching…" : "Tencent Meeting Rec"
         disconnect.isHidden=isQuota || !DeviceConfig.experimentalFeaturesEnabled || !device.connected;disconnect.isEnabled = !probe.deviceTransactionBusy && probe.currentRecording != true
-        disconnect.toolTip=probe.currentRecording == true ? "请先停止内录；不会自动停止录音" : "切换腾讯会议内录模式并断开Mac，不启动录音。返回Mac可能需三按电源键；保留腾讯绑定和原录音"
-        if isQuota {details.stringValue=probe.codexQuota.detail;freshness.stringValue="账户额度 · 只读，不运行模型"}
-        else{let power=probe.powerStrings();details.stringValue=power.activity+"\n"+power.recording;freshness.stringValue=probe.dockConnectRequested ? "正在尝试连接，请稍候" : !device.connected ? (probe.lastActionSummary ?? "点击 Mic 图标或下方按钮连接") : probe.batteryIsCached ? "电量为上次读取 · 等待更新" : "设备 / macOS 报告值";MicStyle.configureRoutes([input,output]);input.menu?.delegate=self;output.menu?.delegate=self;input.isEnabled = !probe.deviceTransactionBusy;output.isEnabled=input.isEnabled
-            if probe.meetingModeSession != nil{freshness.stringValue="正在检查设置；不自动开始录音"}
-            else if UserDefaults.standard.bool(forKey:"meetingModeRequested"),!device.connected{details.stringValue="腾讯会议模式请求已发送 · 待设备确认\n长按录音键开始/停止；回Mac需三按电源键";freshness.stringValue="保留绑定与原录音 · 不自动重试"}
+        disconnect.toolTip=probe.currentRecording == true ? "Stop internal recording first; recording will not be stopped automatically" : "Switch to Tencent Meeting internal recording mode and disconnect from Mac without starting recording. Returning to Mac may require a triple-press of the power button; keeps Tencent pairing and existing recordings"
+        if isQuota {details.stringValue=probe.codexQuota.detail;freshness.stringValue="Account quota · Read-only, no models run"}
+        else{let power=probe.powerStrings();details.stringValue=power.activity+"\n"+power.recording;freshness.stringValue=probe.dockConnectRequested ? "Attempting to connect, please wait…" : !device.connected ? (probe.lastActionSummary ?? "Click the Mic icon or button below to connect") : probe.batteryIsCached ? "Cached battery · Waiting for update" : "Reported by device / macOS";MicStyle.configureRoutes([input,output]);input.menu?.delegate=self;output.menu?.delegate=self;input.isEnabled = !probe.deviceTransactionBusy;output.isEnabled=input.isEnabled
+            if probe.meetingModeSession != nil{freshness.stringValue="Checking settings; recording will not start automatically"}
+            else if UserDefaults.standard.bool(forKey:"meetingModeRequested"),!device.connected{details.stringValue="Tencent Meeting mode requested · Awaiting device confirmation\nHold Rec button to start/stop; triple-press power to return to Mac";freshness.stringValue="Keeps pairing & recordings · No auto-retry"}
             else if let message=probe.lastActionSummary{freshness.stringValue=message}
             freshness.toolTip=probe.lastActionSummary ?? disconnect.toolTip
         }
@@ -258,8 +258,8 @@ extension Probe {
     @objc func handleDockMicClick(){
         switch DockMicAction.resolve(connected:SystemBattery.device()?.isConnected()==true,busy:deviceTransactionBusy,paired:SystemBattery.device() != nil){
         case .showDetails:showDevicePanel()
-        case .busy:lastActionSummary="当前设备操作进行中，请稍候";edgeDock?.refresh()
-        case .needsPairing:lastActionSummary="未找到已配对 Mic Pro，请先在系统蓝牙设置配对";edgeDock?.refresh();showDevicePanel()
+        case .busy:lastActionSummary="Device operation in progress, please wait";edgeDock?.refresh()
+        case .needsPairing:lastActionSummary="No paired Mic Pro found; pair it in System Settings → Bluetooth first";edgeDock?.refresh();showDevicePanel()
         case .connect:dockConnectRequested=true;returnDeviceToMac(id:nil);edgeDock?.refresh()
         }
     }

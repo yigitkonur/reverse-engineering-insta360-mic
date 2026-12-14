@@ -13,7 +13,7 @@ struct WallpaperAsset: Codable {
     var digest: String?
     var favorite=false
     var tags: [String] {styles+states+topics}
-    var originLabel: String {origin == "official" ? "官方参考 · 截图裁片" : origin == "design" ? "原创设计" : "自定义"}
+    var originLabel: String {origin == "official" ? "Official Reference · Screenshot Crop" : origin == "design" ? "Original Design" : "Custom"}
 }
 struct WallpaperAssetEdit: Codable {
     var title: String
@@ -40,7 +40,7 @@ final class WallpaperLibrary {
     init(root: URL,storage: URL?=nil){
         self.root=root;self.storage=storage ?? root.appendingPathComponent("logs/wallpaper-library/managed")
         let index=self.storage.appendingPathComponent("library.json")
-        if FileManager.default.fileExists(atPath:index.path) {do{saved=try JSONDecoder().decode(WallpaperLibrarySaved.self,from:Data(contentsOf:index))}catch{storageError="素材库索引无法读取；保留原文件，暂不保存修改。"}}
+        if FileManager.default.fileExists(atPath:index.path) {do{saved=try JSONDecoder().decode(WallpaperLibrarySaved.self,from:Data(contentsOf:index))}catch{storageError="Library index could not be read; original file preserved, edits will not be saved."}}
         load()
     }
     private func load(){
@@ -48,15 +48,15 @@ final class WallpaperLibrary {
         if let data=try? Data(contentsOf:tiles.appendingPathComponent("manifest.json")),let object=(try? JSONSerialization.jsonObject(with:data)) as? [String:Any],let items=object["items"] as? [[String:Any]] {
             for item in items {
                 guard let id=item["id"] as? String,id.range(of:"^IMG_[0-9]{4}-c[12]-r[0-9]{2}$",options:.regularExpression) != nil,let category=item["category"] as? String else{continue}
-                let style=category=="标签" ? "大字标签" : category=="腾讯会议" ? "文字贴纸" : category
+                let style=category=="Label" ? "Large Label" : category=="Meeting" ? "Text Sticker" : category
                 assets.append(WallpaperAsset(id:id,title:category+" · "+id.replacingOccurrences(of:"IMG_",with:""),origin:"official",styles:[style],states:[],topics:[category],path:tiles.appendingPathComponent(id+".png").path))
             }
         }
-        let states=["专注","等待确认","完成","出错"]
-        for (name,style) in [("bauhaus","包豪斯"),("swiss","瑞士"),("apple","苹果启发")] {
+        let states=["Focus","Pending","Done","Error"]
+        for (name,style) in [("bauhaus","Bauhaus"),("swiss","Swiss"),("apple","Apple-Inspired")] {
             let path=root.appendingPathComponent("web/design/state-assets/"+name+(name=="swiss" ? ".svg" : ".png")).path
             guard FileManager.default.fileExists(atPath:path) else { continue }
-            for i in 0..<4 {assets.append(WallpaperAsset(id:"design-"+name+"-\(i)",title:style+" · "+states[i],origin:"design",styles:[style],states:[states[i]],topics:["Agent状态"],path:path,quadrant:i))}
+            for i in 0..<4 {assets.append(WallpaperAsset(id:"design-"+name+"-\(i)",title:style+" · "+states[i],origin:"design",styles:[style],states:[states[i]],topics:["Agent State"],path:path,quadrant:i))}
         }
         assets+=saved.custom.filter{$0.origin=="custom" && URL(fileURLWithPath:$0.path).deletingLastPathComponent().standardizedFileURL==storage.standardizedFileURL}
         for i in assets.indices {if let edit=saved.edits[assets[i].id]{assets[i].title=edit.title;assets[i].styles=edit.styles;assets[i].states=edit.states;assets[i].topics=edit.topics;assets[i].favorite=edit.favorite}}
@@ -93,7 +93,7 @@ final class WallpaperLibrary {
         if let existing=assets.first(where:{$0.digest==digest}){return existing}
         let id="custom-"+digest,path=storage.appendingPathComponent(id+"."+url.pathExtension.lowercased())
         try FileManager.default.createDirectory(at:storage,withIntermediateDirectories:true,attributes:[.posixPermissions:0o700]);try data.write(to:path,options:.atomic);try FileManager.default.setAttributes([.posixPermissions:0o600],ofItemAtPath:path.path)
-        let asset=WallpaperAsset(id:id,title:url.deletingPathExtension().lastPathComponent,origin:"custom",styles:["未分类"],states:[],topics:[],path:path.path,digest:digest)
+        let asset=WallpaperAsset(id:id,title:url.deletingPathExtension().lastPathComponent,origin:"custom",styles:["Uncategorized"],states:[],topics:[],path:path.path,digest:digest)
         var next=saved;next.custom.append(asset);try persist(next);saved=next;assets.append(asset);return asset
     }
     func image(for asset: WallpaperAsset)->NSImage? {

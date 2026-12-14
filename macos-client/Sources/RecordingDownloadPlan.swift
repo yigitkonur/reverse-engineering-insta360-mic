@@ -51,21 +51,21 @@ final class RecordingDownloadPlan {
         guard frame.sequence >> 14 == 0 else { return }
         if let pending = pending, frame.command == pending.0, frame.payload.count >= 3, little16(frame.payload,0) == pending.1 {
             self.pending = nil
-            guard frame.payload[2] == 0 else { fail("下载请求被拒绝，状态=\(frame.payload[2])"); return }
+            guard frame.payload[2] == 0 else { fail("Download request rejected, status=\(frame.payload[2])"); return }
             let body = Data(frame.payload.dropFirst(3))
             if state == .safetyStart || state == .safetyEnd {
-                guard body.count == 55, body.prefix(32) == identity, little16(body,32) == 0x1017, body[37] == 0 else { fail("无法确认传输后自动删除关闭；停止下载，不改设备设置"); return }
+                guard body.count == 55, body.prefix(32) == identity, little16(body,32) == 0x1017, body[37] == 0 else { fail("Cannot confirm auto-delete after transfer is off; stopping download without changing settings"); return }
                 state = state == .safetyStart ? .start : .ending
             } else if state == .start {
-                guard body.count == 86, body.prefix(68) == identifier, body[84] == 2, body[85] == 0, little32(body,74) == 0 else { fail("录音传输清单格式未知"); return }
+                guard body.count == 86, body.prefix(68) == identifier, body[84] == 2, body[85] == 0, little32(body,74) == 0 else { fail("Unknown recording transfer manifest format"); return }
                 let newBlock = Int(little16(body,68)); let newSize = Int(little32(body,70)); let newCount = Int(little32(body,78)); let newCRC = little16(body,82)
-                if resume != 0 && (newBlock != block || newSize != size || newCount != count || newCRC != wholeCRC) { fail("续传清单变化"); return }
+                if resume != 0 && (newBlock != block || newSize != size || newCount != count || newCRC != wholeCRC) { fail("Resume manifest changed"); return }
                 block = newBlock; size = newSize; count = newCount; wholeCRC = newCRC
-                guard (1...200).contains(block), (1...maxBytes).contains(size), count == (size + block - 1)/block else { fail("录音传输清单无效或超过请求的字节上限；原录音保留"); return }
-                do { try spool.configure(total:size,block:block,count:count) } catch { fail("录音临时文件配置失败");return }
+                guard (1...200).contains(block), (1...maxBytes).contains(size), count == (size + block - 1)/block else { fail("Invalid transfer manifest or size exceeds byte limit; original recording kept"); return }
+                do { try spool.configure(total:size,block:block,count:count) } catch { fail("Failed to configure temporary recording spool");return }
                 state = .receiving
             } else {
-                guard body.isEmpty, verified, spool.complete else { fail("下载结束回复无效"); return }
+                guard body.isEmpty, verified, spool.complete else { fail("Invalid download end reply"); return }
                 state = .ready
             }
             return
@@ -75,15 +75,15 @@ final class RecordingDownloadPlan {
                 let next = spool.contiguous
                 if next > resume && next < count { resume = next; resumes += 1; state = .start; pending = nil; return }
             }
-            fail("设备中止录音传输，原因=\(frame.payload.last ?? 255)，已收到\(spool.packets)/\(count)包、\(spool.received)/\(size)字节，final=\(sawFinal)"); return }
+            fail("Device aborted recording transfer, reason=\(frame.payload.last ?? 255), received \(spool.packets)/\(count) packets, \(spool.received)/\(size) bytes, final=\(sawFinal)"); return }
         guard state == .receiving, frame.command == 0x43 else { return }
         let p = frame.payload
-        guard p.count >= 9 else { fail("录音数据包不完整"); return }
+        guard p.count >= 9 else { fail("Incomplete recording data packet"); return }
         let seq = Int(little32(p,2)); let bytes = Data(p.dropFirst(8))
         guard seq < count, p[6] <= 1, p[7] <= 1, bytes.count == (seq == count-1 ? size - seq*block : block),
-              (p[6] == 1) == (seq == count-1), wallpaperCRC(Data(p.dropFirst(2))) == little16(p,0) else { fail("录音数据包长度/序号/CRC无效"); return }
+              (p[6] == 1) == (seq == count-1), wallpaperCRC(Data(p.dropFirst(2))) == little16(p,0) else { fail("Invalid recording packet length, sequence, or CRC"); return }
         let receivedBefore=spool.received
-        do { try spool.put(seq,bytes) } catch { fail("录音分包重复冲突或临时文件写入失败");return }
+        do { try spool.put(seq,bytes) } catch { fail("Duplicate packet conflict or temporary spool write failed");return }
         if spool.received>receivedBefore { if firstDataAt == nil {firstDataAt=Date()};lastDataAt=Date() }
         sawFinal = sawFinal || p[6] == 1
         if spool.complete && sawFinal {
@@ -101,18 +101,18 @@ final class RecordingDownloadPlan {
         guard state == .verifying else { return }
         switch result {
         case .success(let validation):deviceCRCMatches = validation.crc16 == wholeCRC;verified=true;state = .safetyEnd
-        case .failure:fail("录音长度或OGG页面完整校验失败")
+        case .failure:fail("Recording length or OGG page integrity check failed")
         }
     }
     var progress: RecordingTransferProgress {
         let phase: String
         switch state {
-        case .receiving:phase="蓝牙下载"
-        case .verifying:phase="校验录音"
-        case .safetyEnd,.ending:phase="确认保留原文件"
-        case .ready:phase="完成"
-        case .failed:phase=error ?? "未完成"
-        default:phase="准备下载"
+        case .receiving:phase="Bluetooth Download"
+        case .verifying:phase="Verifying Recording"
+        case .safetyEnd,.ending:phase="Confirming Retention"
+        case .ready:phase="Complete"
+        case .failed:phase=error ?? "Incomplete"
+        default:phase="Preparing Download"
         }
         return RecordingTransferProgress(received:spool.received,total:size,started:transferStarted,phase:phase)
     }
@@ -124,8 +124,8 @@ final class RecordingDownloadPlan {
     }
     var deadlineSeconds: TimeInterval { min(21600,max(180,Double(size)/4096+60)) }
     func publish(to target: URL) throws { guard state == .ready,verified else { throw ProtocolError.invalidSettings };try spool.publish(to:target) }
-    func cancel() { fail("已取消，原录音保留。") }
-    func timeout() { fail("录音下载超时；不发布不完整文件") }
+    func cancel() { fail("Cancelled; original recording kept.") }
+    func timeout() { fail("Recording download timed out; incomplete file discarded") }
     private func fail(_ value: String) { error = value; state = .failed;verified=false;spool.discard() }
 }
 

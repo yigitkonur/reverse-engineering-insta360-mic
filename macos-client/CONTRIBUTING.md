@@ -1,5 +1,5 @@
 # Contributing
 
-请先运行 `python3 scripts/test-public.py`，并注明 macOS、CPU 架构与麦克风固件版本。新设备/固件先做只读身份和状态验证；写入功能要保留备份、消息关联、完整参数恢复及冲突检查。
+Run `python3 scripts/test-public.py` first, and include your macOS version, CPU architecture, and microphone firmware version. For new hardware revisions or firmware versions, start with read-only identity and state verification; any write path must preserve pre-write backups, message correlation, full-group parameter restoration, and conflict checks.
 
-问题反馈尽量提供脱敏后的行为描述和最小复现。不要提交蓝牙地址、真实序列号、录音、个人壁纸、签名材料或账户信息。接口格式/状态边界的离线测试优先；没有用户明确同意，不把协议实验自动运行在真实设备上。
+When reporting issues, provide sanitized behavior descriptions and a minimal reproduction. Never commit Bluetooth addresses, real serial numbers, recordings, personal wallpapers, signing materials, or account credentials. Prefer offline tests for frame formats and state-machine boundaries; never run automated protocol experiments against real hardware without explicit user consent.

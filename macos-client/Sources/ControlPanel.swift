@@ -58,16 +58,16 @@ final class ControlPanel: NSObject, NSWindowDelegate {
     let libraryStatus=NSTextField(wrappingLabelWithString:"")
     let progress=NSProgressIndicator()
     let input=NSPopUpButton(), output=NSPopUpButton()
-    let tabs=NSSegmentedControl(labels:["概览","设备","录音","Codex"],trackingMode:.selectOne,target:nil,action:nil)
-    let pin=NSButton(checkboxWithTitle:"固定",target:nil,action:nil)
+    let tabs=NSSegmentedControl(labels:["Overview","Device","Recordings","Codex"],trackingMode:.selectOne,target:nil,action:nil)
+    let pin=NSButton(checkboxWithTitle:"Pin",target:nil,action:nil)
     var actions=[NSButton](), connectionButton: NSButton!, handoffButton: NSButton!
     var wallpaperEditor: WallpaperEditor?
     var wallpaperLibrary: WallpaperLibraryWindow?
     var previewPath: String?
     var shortcutStatus=NSTextField(wrappingLabelWithString:"")
     var noise=NSTextField(labelWithString:"")
-    var vibration=NSButton(checkboxWithTitle:"震动反馈",target:nil,action:nil)
-    var leds=NSButton(checkboxWithTitle:"LED 指示灯",target:nil,action:nil)
+    var vibration=NSButton(checkboxWithTitle:"Vibration Feedback",target:nil,action:nil)
+    var leds=NSButton(checkboxWithTitle:"Status LEDs",target:nil,action:nil)
     var settingsNote=NSTextField(wrappingLabelWithString:"")
     var selectedTab=0, screenID: NSNumber?, repositioning=false
     var observers=[NSObjectProtocol](), outsideMonitor: Any?
@@ -76,7 +76,7 @@ final class ControlPanel: NSObject, NSWindowDelegate {
         self.probe=probe
         window=MicSidePanel(contentRect:NSRect(x:0,y:0,width:400,height:820),styleMask:[.titled,.fullSizeContentView,.nonactivatingPanel],backing:.buffered,defer:false)
         super.init()
-        window.title="Mic Pro · 控制面板";window.isReleasedWhenClosed=false;window.delegate=self
+        window.title="Mic Pro · Control Panel";window.isReleasedWhenClosed=false;window.delegate=self
         window.titleVisibility = .hidden;window.titlebarAppearsTransparent=true
         for button in [NSWindow.ButtonType.closeButton,.miniaturizeButton,.zoomButton] {window.standardWindowButton(button)?.isHidden=true}
         window.isMovable=false;window.level = .floating
@@ -87,9 +87,9 @@ final class ControlPanel: NSObject, NSWindowDelegate {
         root.autoresizingMask=[.width,.height];window.contentView=root
         MicStyle.label("Mic Pro",in:root,frame:NSRect(x:22,y:18,width:190,height:24),size:14,weight:.semibold)
         pin.frame=NSRect(x:270,y:17,width:70,height:26);pin.target=self;pin.action=#selector(togglePin);root.addSubview(pin)
-        let close=MicStyle.button("",in:root,frame:NSRect(x:349,y:16,width:30,height:28),target:self,action:#selector(hide),symbol:"xmark");close.setAccessibilityLabel("关闭面板")
-        device.frame=NSRect(x:22,y:62,width:135,height:139);device.setAccessibilityLabel("最近验证的屏幕图案（本地缓存）");root.addSubview(device)
-        hardwareTitle=MicStyle.label("你的 Mic Pro",in:root,frame:NSRect(x:174,y:75,width:200,height:28),size:23,weight:.semibold)
+        let close=MicStyle.button("",in:root,frame:NSRect(x:349,y:16,width:30,height:28),target:self,action:#selector(hide),symbol:"xmark");close.setAccessibilityLabel("Close Panel")
+        device.frame=NSRect(x:22,y:62,width:135,height:139);device.setAccessibilityLabel("Last verified screen wallpaper (local cache)");root.addSubview(device)
+        hardwareTitle=MicStyle.label("Your Mic Pro",in:root,frame:NSRect(x:174,y:75,width:200,height:28),size:23,weight:.semibold)
         connection.frame=NSRect(x:175,y:109,width:201,height:34);connection.font = .systemFont(ofSize:11);root.addSubview(connection)
         battery.frame=NSRect(x:173,y:146,width:135,height:40);battery.font = .monospacedDigitSystemFont(ofSize:31,weight:.medium);battery.textColor=MicStyle.ink;root.addSubview(battery)
         charging.font = .systemFont(ofSize:11,weight:.medium);root.addSubview(charging)
@@ -108,8 +108,8 @@ final class ControlPanel: NSObject, NSWindowDelegate {
         tabs.frame=NSRect(x:22,y:60,width:356,height:30)
         progress.style = .spinning;progress.isDisplayedWhenStopped=false;root.addSubview(progress)
         feedback.font = .systemFont(ofSize:11);feedback.textColor=MicStyle.muted;root.addSubview(feedback)
-        handoffButton=MicStyle.button("交给手机",in:root,frame:.zero,target:probe,action:#selector(Probe.toggleDeviceOwnership),symbol:"iphone")
-        let more=MicStyle.button("更多设置",in:root,frame:.zero,target:self,action:#selector(showSettings),symbol:"ellipsis")
+        handoffButton=MicStyle.button("Send to Phone",in:root,frame:.zero,target:probe,action:#selector(Probe.toggleDeviceOwnership),symbol:"iphone")
+        let more=MicStyle.button("Settings",in:root,frame:.zero,target:self,action:#selector(showSettings),symbol:"ellipsis")
         more.identifier=NSUserInterfaceItemIdentifier("sidebarMore")
         window.onEscape={[weak self] in self?.hide()}
         observers.append(NotificationCenter.default.addObserver(forName:NSApplication.didChangeScreenParametersNotification,object:nil,queue:.main){[weak self] _ in self?.position(followMouse:false)})
@@ -118,55 +118,55 @@ final class ControlPanel: NSObject, NSWindowDelegate {
     }
     deinit {observers.forEach{NotificationCenter.default.removeObserver($0)};if let monitor=outsideMonitor {NSEvent.removeMonitor(monitor)}}
     func buildControls() {
-        MicStyle.label("声音去哪里",in:controls,frame:NSRect(x:0,y:5,width:320,height:24),size:14,weight:.semibold)
-        for (popup,y,tag,title,symbol) in [(input,42.0,0,"输入设备","mic"),(output,106.0,1,"输出设备","speaker.wave.2")] {
+        MicStyle.label("Audio Routing",in:controls,frame:NSRect(x:0,y:5,width:320,height:24),size:14,weight:.semibold)
+        for (popup,y,tag,title,symbol) in [(input,42.0,0,"Input Device","mic"),(output,106.0,1,"Output Device","speaker.wave.2")] {
             MicStyle.label(title,in:controls,frame:NSRect(x:6,y:y,width:300,height:18),size:10,muted:true)
             popup.frame=NSRect(x:0,y:y+19,width:352,height:30);popup.font = .systemFont(ofSize:12);popup.target=probe;popup.action=#selector(Probe.selectPanelAudio(_:));popup.tag=tag;controls.addSubview(popup)
             popup.setAccessibilityLabel(title)
-            popup.toolTip=symbol == "mic" ? "独立选择电脑输入，不改变输出" : "独立选择输出，不改变麦克风"
+            popup.toolTip=symbol == "mic" ? "Select Mac audio input independently without changing output" : "Select audio output independently without changing microphone"
         }
         activity.frame=NSRect(x:4,y:173,width:344,height:43);activity.font = .systemFont(ofSize:11);activity.textColor=MicStyle.muted;controls.addSubview(activity)
-        MicStyle.label("给一个轻提示",in:controls,frame:NSRect(x:0,y:224,width:320,height:25),size:14,weight:.semibold)
-        actions.append(MicStyle.button("震动一下",in:controls,frame:NSRect(x:0,y:260,width:170,height:47),target:probe,action:#selector(Probe.vibrateAndReconnect),symbol:"waveform"))
-        actions.append(MicStyle.button("灯光闪一下",in:controls,frame:NSRect(x:181,y:260,width:171,height:47),target:probe,action:#selector(Probe.blinkLights),symbol:"lightbulb"))
-        MicStyle.label("提示结束后恢复原设置",in:controls,frame:NSRect(x:3,y:316,width:344,height:20),size:10,muted:true)
+        MicStyle.label("Quick Alerts",in:controls,frame:NSRect(x:0,y:224,width:320,height:25),size:14,weight:.semibold)
+        actions.append(MicStyle.button("Vibrate Once",in:controls,frame:NSRect(x:0,y:260,width:170,height:47),target:probe,action:#selector(Probe.vibrateAndReconnect),symbol:"waveform"))
+        actions.append(MicStyle.button("Flash LEDs",in:controls,frame:NSRect(x:181,y:260,width:171,height:47),target:probe,action:#selector(Probe.blinkLights),symbol:"lightbulb"))
+        MicStyle.label("Original settings are restored after the alert",in:controls,frame:NSRect(x:3,y:316,width:344,height:20),size:10,muted:true)
         noise.frame=NSRect(x:3,y:352,width:344,height:22);noise.font = .systemFont(ofSize:12);controls.addSubview(noise)
         for (button,y,action) in [(vibration,386.0,#selector(Probe.toggleVibration)),(leds,420.0,#selector(Probe.toggleLeds))] {
             button.frame=NSRect(x:2,y:y,width:347,height:25);button.target=probe;button.action=action;button.font = .systemFont(ofSize:12);controls.addSubview(button)
         }
         settingsNote.frame=NSRect(x:3,y:452,width:344,height:40);settingsNote.font = .systemFont(ofSize:10);settingsNote.textColor=MicStyle.muted;controls.addSubview(settingsNote)
-        connectionButton=MicStyle.button("连接麦克风",in:controls,frame:NSRect(x:0,y:501,width:171,height:32),target:probe,action:#selector(Probe.toggleBluetooth),symbol:"link")
-        MicStyle.button("电量与续航…",in:controls,frame:NSRect(x:181,y:501,width:171,height:32),target:probe,action:#selector(Probe.showPowerDashboard),symbol:"battery.100")
+        connectionButton=MicStyle.button("Connect Mic",in:controls,frame:NSRect(x:0,y:501,width:171,height:32),target:probe,action:#selector(Probe.toggleBluetooth),symbol:"link")
+        MicStyle.button("Battery & Power…",in:controls,frame:NSRect(x:181,y:501,width:171,height:32),target:probe,action:#selector(Probe.showPowerDashboard),symbol:"battery.100")
     }
     func buildFiles() {
-        MicStyle.label("设备内录",in:files,frame:NSRect(x:0,y:5,width:352,height:24),size:14,weight:.semibold)
+        MicStyle.label("Device Recordings",in:files,frame:NSRect(x:0,y:5,width:352,height:24),size:14,weight:.semibold)
         libraryStatus.frame=NSRect(x:1,y:37,width:350,height:42);libraryStatus.font = .systemFont(ofSize:11);libraryStatus.textColor=MicStyle.muted;files.addSubview(libraryStatus)
-        MicStyle.label("刷新后选择一条导出，原文件保留。",in:files,frame:NSRect(x:1,y:84,width:350,height:20),size:10,muted:true)
+        MicStyle.label("Refresh and select a clip to export; original files remain intact.",in:files,frame:NSRect(x:1,y:84,width:350,height:20),size:10,muted:true)
     }
     func buildScreen() {
-        MicStyle.label("墨水屏图案",in:screenPage,frame:NSRect(x:0,y:5,width:352,height:24),size:14,weight:.semibold)
+        MicStyle.label("E-Ink Wallpaper",in:screenPage,frame:NSRect(x:0,y:5,width:352,height:24),size:14,weight:.semibold)
         screenDevice.frame=NSRect(x:82,y:37,width:190,height:194);screenPage.addSubview(screenDevice)
-        MicStyle.label("最近验证图案 · 本地缓存",in:screenPage,frame:NSRect(x:1,y:241,width:352,height:24),size:11,muted:true)
-        MicStyle.label("写入前自动完整备份，完成后可恢复。",in:screenPage,frame:NSRect(x:1,y:276,width:352,height:24),size:11,muted:true)
-        for (title,y,selector,symbol) in [("图案素材库…",317.0,#selector(Probe.chooseWallpaperImage),"photo"),("备份当前图案",363.0,#selector(Probe.backupWallpaper),"square.and.arrow.down"),("恢复图案…",409.0,#selector(Probe.chooseWallpaperRestore),"arrow.uturn.backward")] {
+        MicStyle.label("Last Verified Wallpaper · Local Cache",in:screenPage,frame:NSRect(x:1,y:241,width:352,height:24),size:11,muted:true)
+        MicStyle.label("Automatically backed up before writing; can be restored anytime.",in:screenPage,frame:NSRect(x:1,y:276,width:352,height:24),size:11,muted:true)
+        for (title,y,selector,symbol) in [("Wallpaper Library…",317.0,#selector(Probe.chooseWallpaperImage),"photo"),("Back Up Current Wallpaper",363.0,#selector(Probe.backupWallpaper),"square.and.arrow.down"),("Restore Wallpaper…",409.0,#selector(Probe.chooseWallpaperRestore),"arrow.uturn.backward")] {
             actions.append(MicStyle.button(title,in:screenPage,frame:NSRect(x:0,y:y,width:352,height:34),target:probe,action:selector,symbol:symbol))
         }
     }
     func buildOverview(){
-        MicStyle.label("现在的状态",in:overview,frame:NSRect(x:0,y:4,width:352,height:32),size:23,weight:.semibold)
+        MicStyle.label("Current Status",in:overview,frame:NSRect(x:0,y:4,width:352,height:32),size:23,weight:.semibold)
         overviewDevice.frame=NSRect(x:0,y:49,width:80,height:84);overview.addSubview(overviewDevice)
         overviewStatus.frame=NSRect(x:92,y:50,width:259,height:100);overviewStatus.font = .systemFont(ofSize:11);overviewStatus.textColor=MicStyle.muted;overview.addSubview(overviewStatus)
-        MicStyle.button("设备详情",in:overview,frame:NSRect(x:0,y:151,width:352,height:32),target:self,action:#selector(openDevice),symbol:"mic")
+        MicStyle.button("Device Details",in:overview,frame:NSRect(x:0,y:151,width:352,height:32),target:self,action:#selector(openDevice),symbol:"mic")
         overviewQuota.frame=NSRect(x:0,y:205,width:352,height:44);overviewQuota.bezelStyle = .rounded;overviewQuota.target=self;overviewQuota.action=#selector(openQuota);overview.addSubview(overviewQuota)
-        MicStyle.label("继续最近的操作",in:overview,frame:NSRect(x:2,y:278,width:350,height:22),size:11,muted:true)
-        MicStyle.button("设备内录文件 · 蓝牙 / USB",in:overview,frame:NSRect(x:0,y:315,width:352,height:34),target:probe,action:#selector(Probe.showRecordingFiles),symbol:"folder")
-        MicStyle.button("墨水屏图案",in:overview,frame:NSRect(x:0,y:365,width:352,height:34),target:self,action:#selector(openScreen),symbol:"photo")
+        MicStyle.label("Recent Actions",in:overview,frame:NSRect(x:2,y:278,width:350,height:22),size:11,muted:true)
+        MicStyle.button("Device Recordings · Bluetooth / USB",in:overview,frame:NSRect(x:0,y:315,width:352,height:34),target:probe,action:#selector(Probe.showRecordingFiles),symbol:"folder")
+        MicStyle.button("E-Ink Wallpaper",in:overview,frame:NSRect(x:0,y:365,width:352,height:34),target:self,action:#selector(openScreen),symbol:"photo")
     }
     func buildQuota(){
-        MicStyle.label("Codex 额度",in:quotaPage,frame:NSRect(x:0,y:4,width:352,height:32),size:23,weight:.semibold)
+        MicStyle.label("Codex Quota",in:quotaPage,frame:NSRect(x:0,y:4,width:352,height:32),size:23,weight:.semibold)
         quotaDetail.frame=NSRect(x:2,y:58,width:348,height:262);quotaDetail.font = .systemFont(ofSize:14);quotaDetail.textColor=MicStyle.ink;quotaPage.addSubview(quotaDetail)
-        MicStyle.button("刷新额度",in:quotaPage,frame:NSRect(x:0,y:332,width:352,height:34),target:self,action:#selector(refreshQuota),symbol:"arrow.clockwise")
-        MicStyle.label("账户共享额度与本项目 token 消耗分开。",in:quotaPage,frame:NSRect(x:2,y:384,width:348,height:26),size:11,muted:true)
+        MicStyle.button("Refresh Quota",in:quotaPage,frame:NSRect(x:0,y:332,width:352,height:34),target:self,action:#selector(refreshQuota),symbol:"arrow.clockwise")
+        MicStyle.label("Shared account quota is separate from this project's token usage.",in:quotaPage,frame:NSRect(x:2,y:384,width:348,height:26),size:11,muted:true)
     }
     @objc func openDevice(){selectTab(1)}
     @objc func openQuota(){selectTab(3)}
@@ -197,7 +197,7 @@ final class ControlPanel: NSObject, NSWindowDelegate {
     func windowDidResize(_ notification: Notification) {layout()}
     func windowShouldClose(_ sender: NSWindow) -> Bool {hide();return false}
     @objc func togglePin(){UserDefaults.standard.set(pin.state == .on,forKey:"sidebarPinned");updatePin()}
-    func updatePin(){pin.state=pinned ? .on : .off;window.hidesOnDeactivate = !pinned;pin.toolTip=pinned ? "固定展开：切换应用仍显示；Esc或快捷键可隐藏" : "临时展开：点击外部收起"}
+    func updatePin(){pin.state=pinned ? .on : .off;window.hidesOnDeactivate = !pinned;pin.toolTip=pinned ? "Pinned: stays visible across app switches; hide with Esc or shortcut" : "Unpinned: closes when clicking outside"}
     @objc func tabChanged(){selectTab(tabs.selectedSegment)}
     func selectTab(_ value: Int) {
         selectedTab=value;tabs.selectedSegment=value<4 ? value : -1
@@ -212,7 +212,7 @@ final class ControlPanel: NSObject, NSWindowDelegate {
     }
     @objc func showSettings(_ sender: NSButton) {
         let menu=NSMenu();menu.autoenablesItems=false
-        let shortcut=NSMenuItem(title:"呼出快捷键",action:nil,keyEquivalent:"");let choices=NSMenu()
+        let shortcut=NSMenuItem(title:"Panel Shortcut",action:nil,keyEquivalent:"");let choices=NSMenu()
         for (index,label) in PanelShortcut.labels.enumerated() {
             let item=choices.addItem(withTitle:label,action:#selector(selectShortcut(_:)),keyEquivalent:"");item.tag=index;item.target=self;item.state=probe?.panelShortcut?.selection == index ? .on : .off
         }
@@ -220,12 +220,12 @@ final class ControlPanel: NSObject, NSWindowDelegate {
         if let error=probe?.panelShortcut?.error {let item=NSMenuItem(title:error,action:nil,keyEquivalent:"");item.isEnabled=false;menu.addItem(item)}
         menu.addItem(.separator())
         if let dock=probe?.edgeDock {
-            let enabled=menu.addItem(withTitle:"边缘停靠条",action:#selector(EdgeDock.toggleEnabled),keyEquivalent:"");enabled.target=dock;enabled.state=dock.enabled ? .on : .off
-            let compact=menu.addItem(withTitle:"停靠条紧凑显示",action:#selector(EdgeDock.toggleCompact),keyEquivalent:"");compact.target=dock;compact.state=dock.compact ? .on : .off;compact.isEnabled=dock.enabled
-            let always=menu.addItem(withTitle:"停靠条保持展开",action:#selector(EdgeDock.toggleAlways),keyEquivalent:"");always.target=dock;always.state=dock.always ? .on : .off;always.isEnabled=dock.enabled
+            let enabled=menu.addItem(withTitle:"Edge Dock",action:#selector(EdgeDock.toggleEnabled),keyEquivalent:"");enabled.target=dock;enabled.state=dock.enabled ? .on : .off
+            let compact=menu.addItem(withTitle:"Compact Edge Dock",action:#selector(EdgeDock.toggleCompact),keyEquivalent:"");compact.target=dock;compact.state=dock.compact ? .on : .off;compact.isEnabled=dock.enabled
+            let always=menu.addItem(withTitle:"Keep Edge Dock Expanded",action:#selector(EdgeDock.toggleAlways),keyEquivalent:"");always.target=dock;always.state=dock.always ? .on : .off;always.isEnabled=dock.enabled
         }
-        let diagnostic=menu.addItem(withTitle:"蓝牙诊断…",action:#selector(Probe.showDiagnostic),keyEquivalent:"");diagnostic.target=probe
-        let advanced=menu.addItem(withTitle:"全部设置…",action:#selector(showAdvanced(_:)),keyEquivalent:"");advanced.target=self
+        let diagnostic=menu.addItem(withTitle:"Bluetooth Diagnostics…",action:#selector(Probe.showDiagnostic),keyEquivalent:"");diagnostic.target=probe
+        let advanced=menu.addItem(withTitle:"All Settings…",action:#selector(showAdvanced(_:)),keyEquivalent:"");advanced.target=self
         let version=NSMenuItem(title:"Mic Pro "+AppVersion.version,action:nil,keyEquivalent:"");version.isEnabled=false;menu.addItem(version)
         menu.popUp(positioning:nil,at:NSPoint(x:0,y:sender.bounds.height),in:sender)
     }
@@ -235,31 +235,31 @@ final class ControlPanel: NSObject, NSWindowDelegate {
         guard window.isVisible else{return}
         let connected=SystemBattery.device()?.isConnected() == true,busy=probe.deviceTransactionBusy,usb=probe.connectedUSBVolumes().first
         let text=probe.powerStrings()
-        connection.stringValue=probe.handoffSuppressed ? probe.handoffDescription : usb.map{"USB · "+$0.root.lastPathComponent+(connected ? " · 音频已连接" : " · 音频未连接")} ?? (connected ? "蓝牙已连接 · \(DeviceConfig.serialSuffix)" : "设备未连接 · \(DeviceConfig.serialSuffix)")
+        connection.stringValue=probe.handoffSuppressed ? probe.handoffDescription : usb.map{"USB · "+$0.root.lastPathComponent+(connected ? " · Audio Connected" : " · Audio Disconnected")} ?? (connected ? "Bluetooth Connected · \(DeviceConfig.serialSuffix)" : "Disconnected · \(DeviceConfig.serialSuffix)")
         connection.textColor=connected || usb != nil ? MicStyle.green : MicStyle.muted
         battery.stringValue=probe.batteryLevel.map{"\($0)%"} ?? "—"
         charging.stringValue=probe.chargingLabel;charging.textColor=probe.currentBatteryPower?.info.powerType == 1 ? MicStyle.green : MicStyle.muted;charging.toolTip=probe.chargingTooltip
-        batteryNote.stringValue=probe.batteryIsCached ? "上次读取 · 等待更新" : probe.batteryLevel == nil ? "电量暂不可读" : "macOS / 设备报告值"
-        activity.stringValue=text.activity.replacingOccurrences(of:"电脑收音：未检测到软件正在采集",with:"当前没有软件在收音")
+        batteryNote.stringValue=probe.batteryIsCached ? "Cached · Waiting for update" : probe.batteryLevel == nil ? "Battery unavailable" : "Reported by macOS / device"
+        activity.stringValue=text.activity.replacingOccurrences(of:"Mac Input: No active capture detected",with:"No app currently capturing audio")
         recording.stringValue=text.recording
-        libraryStatus.stringValue=usb == nil ? "蓝牙录音目录 · 接USB可浏览WAV" : "USB录音盘已连接 · OGG / WAV"
+        libraryStatus.stringValue=usb == nil ? "Bluetooth recordings · Connect USB to browse WAV" : "USB volume connected · OGG / WAV"
         let path=UserDefaults.standard.string(forKey:"lastVerifiedWallpaperPNG")
         if previewPath != path {previewPath=path;let image=path.flatMap{NSImage(contentsOfFile:$0)};device.preview=image;screenDevice.preview=image}
         overviewDevice.preview=device.preview
-        overviewStatus.stringValue=(probe.batteryLevel.map{"电量 \($0)%"} ?? "电量暂不可读")+" · "+probe.chargingLabel+" · "+connection.stringValue+"\n"+text.activity+"\n"+text.recording
-        overviewQuota.title="Codex · "+(probe.codexQuota.snapshot?.windows.first?.label ?? "账户额度")+"剩余 "+probe.codexQuota.summary
+        overviewStatus.stringValue=(probe.batteryLevel.map{"Battery \($0)%"} ?? "Battery unavailable")+" · "+probe.chargingLabel+" · "+connection.stringValue+"\n"+text.activity+"\n"+text.recording
+        overviewQuota.title="Codex · "+(probe.codexQuota.snapshot?.windows.first?.label ?? "Account")+" · "+probe.codexQuota.summary+" left"
         quotaDetail.stringValue=probe.codexQuota.detail
         for view in [device,screenDevice,overviewDevice] {view.connected=connected;view.recording=probe.currentRecording == true;view.needsDisplay=true}
         for button in actions {button.isEnabled = !busy && (button.action == #selector(Probe.chooseWallpaperImage) || (probe.primaryControlAvailable && probe.peripheral == nil))}
-        connectionButton.title=connected ? "断开麦克风" : "连接麦克风";connectionButton.isEnabled = !busy && !probe.handoffSuppressed && SystemBattery.device() != nil
-        handoffButton.title=probe.handoffSuppressed ? "连接回 Mac" : "交给手机";handoffButton.isEnabled = !busy && SystemBattery.device() != nil
+        connectionButton.title=connected ? "Disconnect Mic" : "Connect Mic";connectionButton.isEnabled = !busy && !probe.handoffSuppressed && SystemBattery.device() != nil
+        handoffButton.title=probe.handoffSuppressed ? "Return to Mac" : "Send to Phone";handoffButton.isEnabled = !busy && SystemBattery.device() != nil
         let fresh=probe.currentRecording != nil
         let more=probe.authorized ? probe.moreSettings : (fresh ? probe.latestMore : nil)
         for (button,offset) in [(vibration,9),(leds,10)] {button.state=more.flatMap{$0.count>offset ? ($0[offset]==1 ? NSControl.StateValue.on : .off) : nil} ?? .mixed;button.isEnabled = !busy && !probe.handoffSuppressed && probe.authorized && probe.peripheral?.state == .connected && probe.moreSettings != nil}
-        settingsNote.stringValue=vibration.isEnabled ? "已授权设置控制通道可写" : "设置开关暂不可写；震动和灯光提示可单独使用。"
-        if fresh,let common=probe.latestCommon,common.count>3 {noise.stringValue="降噪强度："+([0:"关闭",1:"轻度",2:"强"][Int(common[3])] ?? "设备值 \(common[3])")+" · 最近读取"} else {noise.stringValue="降噪强度：等待有效设备状态"}
+        settingsNote.stringValue=vibration.isEnabled ? "Authorized settings channel is writable" : "Settings toggles unavailable; vibration and LED alerts still work."
+        if fresh,let common=probe.latestCommon,common.count>3 {noise.stringValue="Noise Reduction: "+([0:"Off",1:"Low",2:"Strong"][Int(common[3])] ?? "Value \(common[3])")+" · Latest"} else {noise.stringValue="Noise Reduction: Waiting for device state"}
         if busy {progress.startAnimation(nil)} else {progress.stopAnimation(nil)}
-        feedback.stringValue=probe.panelShortcut?.error ?? probe.recordingTransferSnapshot()?["phase"] as? String ?? (busy ? "正在处理设备事务，请稍候…" : probe.lastActionSummary ?? "\(probe.panelShortcut?.label ?? "⌃⌥M") 呼出 · Esc 收起")
+        feedback.stringValue=probe.panelShortcut?.error ?? probe.recordingTransferSnapshot()?["phase"] as? String ?? (busy ? "Device operation in progress, please wait…" : probe.lastActionSummary ?? "\(probe.panelShortcut?.label ?? "⌃⌥M") to open · Esc to hide")
         MicStyle.configureRoutes([input,output]);input.isEnabled = !busy;output.isEnabled = !busy
     }
 }
@@ -274,8 +274,8 @@ extension Probe {
     }
     @objc func selectPanelAudio(_ popup: NSPopUpButton) {
         guard let uid = popup.selectedItem?.representedObject as? String else { return }
-        do { try AudioRouting.select(uid:uid,direction:popup.tag == 0 ? .input : .output);lastActionSummary = "已切换" + (popup.tag == 0 ? "输入" : "输出") + "：" + (popup.titleOfSelectedItem ?? "") }
-        catch { lastActionSummary = "音频选择失败：" + error.localizedDescription }
+        do { try AudioRouting.select(uid:uid,direction:popup.tag == 0 ? .input : .output);lastActionSummary = "Switched " + (popup.tag == 0 ? "input" : "output") + " to " + (popup.titleOfSelectedItem ?? "") }
+        catch { lastActionSummary = "Audio selection failed: " + error.localizedDescription }
         controlPanel?.update(probe:self);menuPopover?.update(probe:self);edgeDock?.refresh()
     }
     @objc func chooseWallpaperImage() {
@@ -285,7 +285,7 @@ extension Probe {
     }
     @objc func chooseWallpaperRestore() {
         let picker = NSOpenPanel();picker.canChooseDirectories = true;picker.canChooseFiles = false;picker.allowsMultipleSelection = false
-        picker.directoryURL = URL(fileURLWithPath:projectRoot+"/backups");picker.message = "选择要恢复的壁纸备份目录。"
+        picker.directoryURL = URL(fileURLWithPath:projectRoot+"/backups");picker.message = "Choose a wallpaper backup folder to restore."
         guard picker.runModal() == .OK,let url = picker.url else { return }
         startWallpaperUpload(id:UUID().uuidString,action:"wallpaper-restore",image:nil,backup:url.path)
     }
@@ -295,9 +295,9 @@ extension Probe {
     func handleUIResult(id: String,payload: [String:Any]) {
         let ok = payload["ok"] as? Bool == true
         if let action = payload["action"] as? String {
-            let names = ["vibrate":"震动提示","blink":"灯光提示","wallpaper-backup":"壁纸备份","wallpaper-upload":"图片上传","wallpaper-restore":"壁纸恢复"]
-            if let name = names[action] { lastActionSummary = ok ? name + "完成 · 已校验设备回复" : name + "失败：" + (payload["error"] as? String ?? "请查看诊断日志") }
-        } else if let error = payload["error"] as? String { lastActionSummary = "操作未完成：" + error }
+            let names = ["vibrate":"Vibration alert","blink":"LED alert","wallpaper-backup":"Wallpaper backup","wallpaper-upload":"Wallpaper upload","wallpaper-restore":"Wallpaper restore"]
+            if let name = names[action] { lastActionSummary = ok ? name + " complete · Verified by device" : name + " failed: " + (payload["error"] as? String ?? "See diagnostic log") }
+        } else if let error = payload["error"] as? String { lastActionSummary = "Operation incomplete: " + error }
         guard let workflow = screenUI,workflow.id == id else { return }
         if let backup = workflow.acceptBackup(payload) {
             DispatchQueue.main.async { [weak self] in self?.startWallpaperUpload(id:workflow.id,action:"wallpaper-upload",image:workflow.image,backup:backup) }

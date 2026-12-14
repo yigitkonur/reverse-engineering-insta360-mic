@@ -9,7 +9,7 @@ final class PowerDashboard {
     let advice = NSTextField(wrappingLabelWithString: "")
     init(probe: Probe) {
         window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 680, height: 560), styleMask: [.titled,.closable,.miniaturizable], backing: .buffered, defer: false)
-        window.title = "Mic Pro · 电量与省电"; window.isReleasedWhenClosed = false
+        window.title = "Mic Pro · Battery & Power"; window.isReleasedWhenClosed = false
         let root = window.contentView!
         battery.font = .systemFont(ofSize: 32, weight: .semibold)
         activity.font = .systemFont(ofSize: 16, weight: .medium)
@@ -23,9 +23,9 @@ final class PowerDashboard {
                               (advice,NSRect(x: 28,y: 56,width: 624,height: 106))] {
             view.frame = frame; root.addSubview(view)
         }
-        let refresh = NSButton(title: "刷新设备状态", target: probe, action: #selector(Probe.refreshPowerStatus))
+        let refresh = NSButton(title: "Refresh Status", target: probe, action: #selector(Probe.refreshPowerStatus))
         refresh.frame = NSRect(x: 26,y: 18,width: 166,height: 30); root.addSubview(refresh)
-        let history = NSButton(title: "查看耗电记录", target: probe, action: #selector(Probe.openPowerHistory))
+        let history = NSButton(title: "View Power Log", target: probe, action: #selector(Probe.openPowerHistory))
         history.frame = NSRect(x: 202,y: 18,width: 166,height: 30); root.addSubview(history)
         window.center()
     }
@@ -59,10 +59,10 @@ extension Probe {
                 self.lastInternalRecording = common[0] == 1; self.lastInternalRecordingAt = Date(); self.telemetryError = nil
                 self.batteryPowerReading = plan?.batteryInfo.map { BatteryPowerReading(info:$0,at:plan?.batteryReadAt ?? Date()) }
                 if let reading = self.batteryPowerReading {
-                    self.log("电池只读：电量=\(reading.info.percent)，power_type=\(reading.info.powerType)")
+                    self.log("Battery read-only: level=\(reading.info.percent), power_type=\(reading.info.powerType)")
                 }
                 self.refreshBatteryDisplay()
-            } else { self.batteryPowerReading = nil; self.telemetryError = "设备状态查询未完成" }
+            } else { self.batteryPowerReading = nil; self.telemetryError = "Device status query incomplete" }
             self.lastPowerUIAt = .distantPast; self.updatePowerUI()
         }
     }
@@ -71,7 +71,7 @@ extension Probe {
               reading.fresh(connected:SystemBattery.device()?.isConnected() == true) else { return nil }
         return reading
     }
-    var chargingLabel: String { currentBatteryPower?.label(connected:true) ?? "充电状态未知" }
+    var chargingLabel: String { currentBatteryPower?.label(connected:true) ?? "Charging status unknown" }
     var currentCharging: Bool? {
         guard let reading = currentBatteryPower else { return nil }
         if reading.info.powerType == 0 { return false }
@@ -81,7 +81,7 @@ extension Probe {
         currentBatteryPower?.at ?? (helperBatteryAt == .distantPast ? nil : helperBatteryAt)
     }
     var chargingTooltip: String {
-        "充电/供电状态由设备报告，最多约30秒更新；满电接线显示已接电源，不推断充满或仍在充电。"
+        "Charging and power status are reported by the device roughly every 30s; at 100% on power, it shows \"Power connected\" without inferring full charge."
     }
     func powerStrings() -> (battery: String, read: String, activity: String, recording: String, advice: String) {
         let usage = PowerMonitor.usage(maxAge:0.8)
@@ -89,26 +89,26 @@ extension Probe {
         let names = usage["active_input_client_names"] as? [String]
         let running = usage["mic_input_running"] as? Bool
         let activity: String
-        if !connected { activity = "电脑收音：设备未连接" }
-        else if let names = names, !names.isEmpty { activity = "正在使用麦克风：" + names.joined(separator: "、") }
-        else if running == true { activity = "电脑正在采集 · 软件名称未识别" }
-        else if running == false { activity = "电脑收音：未检测到软件正在采集" }
-        else { activity = "电脑收音：状态暂不可读" }
-        let battery = "Mic Pro 电量：" + (batteryLevel.map { "\($0)%" + (batteryIsCached ? "（上次读取）" : "") } ?? "未知") + " · " + chargingLabel
-        let read = batteryReadAt.map { "电量读取：\(max(0, Int(Date().timeIntervalSince($0)))) 秒前 · \(batterySource ?? "未知来源")" } ?? "电量等待更新"
-        let recording = "设备内录：" + PowerInsights.recordingLabel(lastInternalRecording, at: lastInternalRecordingAt, connected: connected)
+        if !connected { activity = "Mac Input: Device not connected" }
+        else if let names = names, !names.isEmpty { activity = "Mic in use by: " + names.joined(separator: ", ") }
+        else if running == true { activity = "Mac capturing audio · Unrecognized app" }
+        else if running == false { activity = "Mac Input: No active capture detected" }
+        else { activity = "Mac Input: Status unavailable" }
+        let battery = "Mic Pro: " + (batteryLevel.map { "\($0)%" + (batteryIsCached ? " (cached)" : "") } ?? "Unknown") + " · " + chargingLabel
+        let read = batteryReadAt.map { "Battery read: \(max(0, Int(Date().timeIntervalSince($0))))s ago · \(batterySource ?? "Unknown source")" } ?? "Waiting for battery update"
+        let recording = "On-device Recording: " + PowerInsights.recordingLabel(lastInternalRecording, at: lastInternalRecordingAt, connected: connected)
         var advice = ""
-        if running == true { advice += "不用语音输入时，可在占用软件里结束监听，避免持续采集。\n" }
-        if currentRecording == true { advice += "设备正在内录；如果不需要本地备份，可手动停止内录。\n" }
-        advice += "电量/充电与内录约30秒只读查询，完成即关闭控制通道；macOS后备电量约5秒刷新。满电接线显示已接电源。\n电量精度由设备/macOS决定，短时间不变化不代表不耗电；观测均值不用于推算精确续航。"
+        if running == true { advice += "Quit or stop mic monitoring in active apps when idle to save battery.\n" }
+        if currentRecording == true { advice += "On-device recording is active; stop it manually if no local backup is needed.\n" }
+        advice += "Battery, charging, and recording are polled read-only every ~30s, then the control link closes; macOS fallback battery refreshes every ~5s. At 100% on power, status shows \"Power connected\".\nBattery precision depends on firmware and macOS; unchanged readings do not mean zero drain, and observed averages do not predict exact battery life."
         return (battery,read,activity,recording,advice)
     }
     func addPowerMenu(to menu: NSMenu) {
         for key in ["read", "activity", "recording"] {
-            let item = NSMenuItem(title: "更新中…", action: nil, keyEquivalent: ""); item.isEnabled = false
+            let item = NSMenuItem(title: "Updating…", action: nil, keyEquivalent: ""); item.isEnabled = false
             powerMenuLabels[key] = item; menu.addItem(item)
         }
-        let details = menu.addItem(withTitle: "电量与省电详情…", action: #selector(showPowerDashboard), keyEquivalent: ""); details.target = self
+        let details = menu.addItem(withTitle: "Battery & Power Details…", action: #selector(showPowerDashboard), keyEquivalent: ""); details.target = self
         lastPowerUIAt = .distantPast; updatePowerUI(force:true)
     }
     func updatePowerUI(force:Bool=false) {
@@ -129,7 +129,7 @@ extension Probe {
         dashboard.activity.stringValue = text.activity + "\n" + text.read
         dashboard.recording.stringValue = text.recording
         dashboard.analysis.stringValue = PowerInsights.summary(powerHistory)
-        dashboard.advice.stringValue = text.advice + (telemetryError.map { "\n" + $0 + "，稍后重查。" } ?? "")
+        dashboard.advice.stringValue = text.advice + (telemetryError.map { "\n" + $0 + "; will retry shortly." } ?? "")
     }
     @objc func showPowerDashboard() {
         if powerWindow == nil { powerWindow = PowerDashboard(probe: self) }

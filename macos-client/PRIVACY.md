@@ -1,11 +1,11 @@
-# 隐私与设备控制边界
+# Privacy & Device Control Boundaries
 
-- 只选择你显式配置的已配对设备，地址与名称后缀必须同时匹配。没有配置或配置无效时不自动挑选设备。
-- 默认不启用 Codex 账户额度读取；开启后只通过已安装官方工具读取额度字段，不读取认证文件或发送模型请求。
-- 应用没有网络监听、遥测上报、自动转写或持续录音功能。当前本机收音软件名称属于状态观察，原始声音不会被本应用采集。
-- 录音、图片、诊断日志、蓝牙地址与序列号保存在本机数据目录。分享日志/截图前自行检查其中的个人信息。CLI请求文件与导出数据只面向本机用户。
-- 壁纸写入先做完整备份及读回校验；下载/复制录音不删除设备原件。内录进行中不启动蓝牙下载。
-- 固件升级、删除设备文件、任意 LED 颜色和独立马达控制不在公开功能范围。实验模式切换默认关闭。
-- 项目仅在一台 TX / 固件2.0.2.4上实机验证，更多设备/固件需要各自验证。充电/供电字段不区分保护暂停；满电接线只显示已接电源。
+- Only connects to paired devices you explicitly configure, requiring both Bluetooth address and serial-suffix matches. Never auto-selects a device when configuration is missing or invalid.
+- Codex account quota reading is disabled by default; when enabled, it reads only quota fields via the installed official CLI without reading auth files or sending model requests.
+- The app performs no network listening, telemetry reporting, automatic transcription, or continuous background recording. Detecting the active macOS audio-input client name is state observation only; raw microphone audio is never captured by that check.
+- Recordings, images, diagnostic logs, Bluetooth addresses, and serial numbers are stored in your local Application Support directory. Review logs and screenshots for personal information before sharing. Local Agent request files and exported data are scoped to the local user only.
+- Wallpaper uploads require a full backup and readback verification first; downloading or copying recordings never deletes originals on the device. Bluetooth downloads are blocked while onboard recording is active.
+- Firmware updates, device file deletion, arbitrary LED colors, and standalone motor control are outside the public feature scope. Experimental mode switches are disabled by default.
+- Hardware verification covers only a single TX unit on firmware 2.0.2.4; additional devices and firmware versions require independent verification. Battery/charging fields do not distinguish charge-protection pauses; a full battery on external power reports as plugged in.
 
-本公开包采用干净导出，私人开发历史、研究原始材料、录音、壁纸、账户信息和签名材料均未进入发布内容。
+This public package is a clean export: private development history, raw research artifacts, recordings, wallpapers, account credentials, and signing materials are excluded from the release.

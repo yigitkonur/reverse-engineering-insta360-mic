@@ -22,7 +22,7 @@ struct BatteryPowerReading {
         return connected && age >= 0 && age <= 90
     }
     func label(connected: Bool, now: Date = Date()) -> String {
-        guard fresh(connected:connected,now:now) else { return "充电状态未知" }
-        return info.powerType == 0 ? "未充电" : info.percent >= 100 ? "已接电源" : "充电中"
+        guard fresh(connected:connected,now:now) else { return "Charging status unknown" }
+        return info.powerType == 0 ? "Not charging" : info.percent >= 100 ? "Power connected" : "Charging"
     }
 }

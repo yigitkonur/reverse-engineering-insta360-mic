@@ -33,7 +33,7 @@ final class AppControlPulsePlan {
         let command: UInt16 = writing ? 0x1015 : 0x1014
         let body: Data
         if writing {
-            guard let encoded = try? (kind == .noise ? commonSettingsWriteBody(identity: identity, values: state == .change ? proposed : original) : moreSettingsWriteBody(identity: identity, values: state == .change ? proposed : original)) else { fail("写入格式校验失败"); return nil }
+            guard let encoded = try? (kind == .noise ? commonSettingsWriteBody(identity: identity, values: state == .change ? proposed : original) : moreSettingsWriteBody(identity: identity, values: state == .change ? proposed : original)) else { fail("Write payload encoding failed"); return nil }
             body = encoded
             if state == .change { wroteChange = true }
         } else { body = Data([UInt8(group & 255), UInt8(group >> 8),0,0]) + identity }
@@ -52,24 +52,24 @@ final class AppControlPulsePlan {
             else { restoreACK = acknowledged; state = .verifyRestore }
             return // Even a rejected/ambiguous write must be followed by a fresh read.
         }
-        guard frame.payload[2] == 0, let values = try? settingsResponse(body, identity: identity, group: group) else { fail("完整设置读取无效，恢复未确认"); return }
+        guard frame.payload[2] == 0, let values = try? settingsResponse(body, identity: identity, group: group) else { fail("Full settings read invalid; restore unconfirmed"); return }
         switch state {
         case .guardRead:
-            guard values == original else { fail("设置已被其他操作修改，取消提示"); return }
+            guard values == original else { fail("Settings modified externally; pulse canceled"); return }
             state = .change
         case .verifyChange:
-            if values == original { restored = true; fail("设置未改变，未确认提示"); return }
-            guard values == proposed else { fail("设置与预期不同，避免覆盖外部修改"); return }
+            if values == original { restored = true; fail("Settings unchanged; pulse not confirmed"); return }
+            guard values == proposed else { fail("Unexpected settings state; avoiding overwriting external changes"); return }
             state = .restoreGuard
             if kind == .led { resumeAt = now.addingTimeInterval(ledHold) }
         case .restoreGuard:
-            guard values == proposed else { fail("恢复前设置发生变化，停止覆盖"); return }
+            guard values == proposed else { fail("Settings changed before restore; aborting overwrite"); return }
             state = .restore; resumeAt = nil
         case .verifyRestore:
-            guard values == original else { fail("原始设置恢复未确认"); return }
+            guard values == original else { fail("Original settings restore unconfirmed"); return }
             restored = true
             if changeACK && restoreACK { state = .ready }
-            else { fail("原始设置已读回恢复，但写入应答不完整") }
+            else { fail("Original settings restored on readback, but write ACK was incomplete") }
         default: break
         }
     }
@@ -77,7 +77,7 @@ final class AppControlPulsePlan {
         guard pending != nil else { return }; pending = nil
         if state == .change { state = .verifyChange }
         else if state == .restore { state = .verifyRestore }
-        else { fail("读取超时，未自动重试；恢复状态需检查") }
+        else { fail("Read timed out without auto-retry; verify restore state") }
     }
     private func fail(_ value: String) { error = value; state = .failed }
 }

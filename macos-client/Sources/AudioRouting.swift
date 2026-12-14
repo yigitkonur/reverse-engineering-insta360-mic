@@ -40,11 +40,11 @@ struct AudioRouting {
         var property = address(kAudioHardwarePropertyDevices)
         var size: UInt32 = 0
         let system = AudioObjectID(kAudioObjectSystemObject)
-        guard AudioObjectGetPropertyDataSize(system, &property, 0, nil, &size) == noErr else { throw AudioRoutingError(message: "无法读取音频设备列表") }
+        guard AudioObjectGetPropertyDataSize(system, &property, 0, nil, &size) == noErr else { throw AudioRoutingError(message: "Unable to read audio device list") }
         guard size > 0 else { return [] }
         var ids = [AudioDeviceID](repeating: 0, count: Int(size) / MemoryLayout<AudioDeviceID>.size)
         let result = ids.withUnsafeMutableBytes { AudioObjectGetPropertyData(system, &property, 0, nil, &size, $0.baseAddress!) }
-        guard result == noErr else { throw AudioRoutingError(message: "音频设备列表读取失败（\(result)）") }
+        guard result == noErr else { throw AudioRoutingError(message: "Failed to read audio device list (\(result))") }
         return ids.map { id in
             AudioDevice(id: id, uid: string(id, selector: kAudioDevicePropertyDeviceUID), name: string(id, selector: kAudioObjectPropertyName), inputChannels: channels(id, scope: kAudioObjectPropertyScopeInput), outputChannels: channels(id, scope: kAudioObjectPropertyScopeOutput))
         }.filter { !$0.uid.isEmpty }.sorted { $0.name.localizedStandardCompare($1.name) == .orderedAscending }
@@ -57,19 +57,19 @@ struct AudioRouting {
         var id = AudioDeviceID(0)
         var size = UInt32(MemoryLayout<AudioDeviceID>.size)
         let result = AudioObjectGetPropertyData(AudioObjectID(kAudioObjectSystemObject), &property, 0, nil, &size, &id)
-        guard result == noErr else { throw AudioRoutingError(message: "读取当前音频选择失败（\(result)）") }
+        guard result == noErr else { throw AudioRoutingError(message: "Failed to read current audio device (\(result))") }
         return id
     }
     private static func set(_ id: AudioDeviceID, selector: AudioObjectPropertySelector) throws {
         var property = address(selector)
         var value = id
         let result = AudioObjectSetPropertyData(AudioObjectID(kAudioObjectSystemObject), &property, 0, nil, UInt32(MemoryLayout<AudioDeviceID>.size), &value)
-        guard result == noErr else { throw AudioRoutingError(message: "切换失败：设备可能已断开，或不能作为默认设备（\(result)）") }
-        guard try current(selector: selector) == id else { throw AudioRoutingError(message: "系统尚未采用所选音频设备，请刷新后重试") }
+        guard result == noErr else { throw AudioRoutingError(message: "Switch failed: device may be disconnected or cannot be default (\(result))") }
+        guard try current(selector: selector) == id else { throw AudioRoutingError(message: "System did not apply the selected audio device; refresh and try again") }
     }
     static func select(uid: String, direction: AudioDirection) throws {
         guard let device = try devices().first(where: {$0.uid == uid}),
-              direction == .input ? device.inputChannels > 0 : device.outputChannels > 0 else { throw AudioRoutingError(message: "所选设备已断开或不支持此方向") }
+              direction == .input ? device.inputChannels > 0 : device.outputChannels > 0 else { throw AudioRoutingError(message: "Selected device is disconnected or does not support this direction") }
         if direction == .input {
             try set(device.id, selector: kAudioHardwarePropertyDefaultInputDevice)
         } else {

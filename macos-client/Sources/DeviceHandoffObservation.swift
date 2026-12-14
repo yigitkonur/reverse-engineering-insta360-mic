@@ -28,7 +28,7 @@ extension Probe {
             case .changed: phase = "changed"
             case .ended(let reason): phase = "ended:" + reason
             }
-            log(String(format: "交接只读观察 generation=%d %@ +%.1fs classic=%@ app_ble=%@ suppressed=%@ phone=unknown",
+            log(String(format: "Handoff read-only observation generation=%d %@ +%.1fs classic=%@ app_ble=%@ suppressed=%@ phone=unknown",
                        event.generation, phase, event.elapsed, String(event.snapshot.classicConnected),
                        event.snapshot.appBLEState, String(event.snapshot.connectionsSuppressed)))
         }

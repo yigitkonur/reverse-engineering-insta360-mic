@@ -2,17 +2,17 @@
 
 ## 0.8.0 public preview 2 · 2026-10-14
 
-文案移至本地发布素材目录，不再随公开源码分发。增加个人主页项目介绍与交互演示入口。应用功能与预览版1保持一致。
+Moved release copy to the local release-assets directory and stopped bundling it with the public source. Added project overview and interactive demo entry points on the personal homepage. App functionality remains identical to preview 1.
 
 ## 0.8.0 public preview 1 · 2026-10-14
 
-从实机使用的0.8.0源码做干净导出：
+Clean export from the 0.8.0 hardware-tested source:
 
-- 移除私人开发历史、设备序列号/地址/BLE缓存标识、绝对本机路径、原始研究记录和个人媒体。
-- 新增显式设备配置与无配置默认拒绝；地址、名称后缀及协议身份校验保留；切换配置后不使用名称不匹配的旧BLE缓存。
-- 数据移至使用者自己的Application Support目录；公开版独立应用标识与本地签名。
-- 保留设备电量/充电、原生停靠/面板、壁纸备份/读回、录音导出与本机Agent接口。
-- Codex额度和实验诊断/会议模式默认关闭。移除随包官方App图标和截图裁片，不显示不存在的壁纸素材。
-- 加入公开版离线配置、协议与应用构建检查。
+- Removed private development history, device serial numbers/addresses/BLE cache identifiers, absolute local paths, raw research notes, and personal media.
+- Added explicit device configuration with fail-closed defaults when unconfigured; preserved address, name-suffix, and protocol-identity checks; prevented reusing stale BLE cache entries whose name does not match after switching configs.
+- Moved runtime data to the user's own Application Support directory; added a separate bundle identifier and local code signing for the public release.
+- Preserved device battery/charging telemetry, native edge dock/control panel, wallpaper backup/readback, recording export, and the local Agent CLI/bridge interface.
+- Disabled Codex quota reading and experimental diagnostics/meeting mode by default. Removed bundled official app icons and screenshot crops, and hid missing wallpaper assets.
+- Added offline public-preview checks for configuration, protocol state machines, and app builds.
 
-核心实机覆盖为一台TX固件2.0.2.4，公开配置适配未宣称通过更多设备验证。
+Primary hardware verification covers a single TX unit running firmware 2.0.2.4; public configuration support does not claim verification across additional hardware revisions.

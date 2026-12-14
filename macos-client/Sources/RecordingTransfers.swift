@@ -54,11 +54,11 @@ enum TransferError: LocalizedError {
     case invalidRoot, invalidPath, cancelled, sourceChanged, hashMismatch
     var errorDescription: String? {
         switch self {
-        case .invalidRoot:return "未找到 Mic Pro 录音盘，请连接发射器或选择录音盘。"
-        case .invalidPath:return "文件路径无效或超出所选录音盘。"
-        case .cancelled:return "已取消，原录音保留。"
-        case .sourceChanged:return "复制期间源文件发生变化，请停止内录后重新复制。"
-        case .hashMismatch:return "复制文件的完整校验不匹配。"
+        case .invalidRoot:return "Mic Pro recording drive not found; connect transmitter or select drive."
+        case .invalidPath:return "File path is invalid or outside the selected recording drive."
+        case .cancelled:return "Cancelled; original recording kept."
+        case .sourceChanged:return "Source file changed during copy; stop onboard recording and try again."
+        case .hashMismatch:return "Copied file integrity verification failed."
         }
     }
 }
@@ -86,7 +86,7 @@ final class USBRecordingTransfer {
     private let lock = NSLock()
     private var cancelled = false
     private var running = true
-    private var value = RecordingTransferProgress(received:0,total:0,started:Date(),phase:"准备复制")
+    private var value = RecordingTransferProgress(received:0,total:0,started:Date(),phase:"Preparing Copy")
     var onProgress: (() -> Void)?
     init(id: String,store: USBRecordingStore,relative: String,destination: URL) { self.id=id;self.store=store;self.relative=relative;self.destination=destination }
     var isRunning: Bool { lock.lock();defer{lock.unlock()};return running }
@@ -108,22 +108,22 @@ final class USBRecordingTransfer {
             let input = try FileHandle(forReadingFrom:source);defer{try? input.close()}
             let output = try FileHandle(forWritingTo:partial);defer{try? output.close()}
             var hash = SHA256();var received = 0
-            update(0,total,"有线复制")
+            update(0,total,"USB Copy")
             while received < total {
                 try check()
                 guard let data = try input.read(upToCount:min(512*1024,total-received)),!data.isEmpty else { throw TransferError.sourceChanged }
-                try output.write(contentsOf:data);hash.update(data:data);received+=data.count;update(received,total,"有线复制")
+                try output.write(contentsOf:data);hash.update(data:data);received+=data.count;update(received,total,"USB Copy")
             }
             try output.close();try check()
             let after = try source.resourceValues(forKeys:[.fileSizeKey,.contentModificationDateKey])
             guard before.fileSize == after.fileSize,before.contentModificationDate == after.contentModificationDate else { throw TransferError.sourceChanged }
-            update(received,total,"校验文件")
+            update(received,total,"Verifying File")
             let verify = try FileHandle(forReadingFrom:partial);defer{try? verify.close()};var copiedHash = SHA256()
             while let data = try verify.read(upToCount:512*1024),!data.isEmpty { try check();copiedHash.update(data:data) }
             let digest = hash.finalize();guard digest == copiedHash.finalize() else { throw TransferError.hashMismatch }
             try check();let target = folder.appendingPathComponent(source.lastPathComponent)
             try FileManager.default.moveItem(at:partial,to:target)
-            update(received,total,"完成")
+            update(received,total,"Complete")
             return ["ok":true,"action":"recordings-download","transport":"usb","request_id":id,"file":target.path,"bytes":total,"sha256":digest.map{String(format:"%02x",$0)}.joined(),"integrity":"source_stream_sha256+destination_sha256+size+source_snapshot","read_only":true,"elapsed_seconds":Date().timeIntervalSince(value.started)]
         } catch { return ["ok":false,"action":"recordings-download","transport":"usb","request_id":id,"error":error.localizedDescription,"cancelled":(error as? TransferError) == .cancelled] }
     }

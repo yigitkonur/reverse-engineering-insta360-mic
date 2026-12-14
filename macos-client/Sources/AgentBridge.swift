@@ -39,7 +39,7 @@ extension Probe {
         result["edge_dock"] = ["enabled":edgeDock?.enabled == true,"revealed":edgeDock?.revealed == true,"always_visible":edgeDock?.always == true,"compact":edgeDock?.compact == true,"position_fraction":edgeDock?.position ?? 0.6]
         result["panel"] = ["visible":controlPanel?.window.isVisible == true,
             "pinned":UserDefaults.standard.bool(forKey:"sidebarPinned"),
-            "shortcut":panelShortcut?.label ?? "未注册", "shortcut_error":panelShortcut?.error as Any? ?? NSNull(),
+            "shortcut":panelShortcut?.label ?? "Not Registered", "shortcut_error":panelShortcut?.error as Any? ?? NSNull(),
             "tab":controlPanel?.selectedTab as Any? ?? NSNull()]
         result["handoff_phase"] = handoffState.phase.rawValue
         result["app_connections_suppressed"] = handoffSuppressed
@@ -48,7 +48,7 @@ extension Probe {
         result["phone_connected"] = NSNull()
         result["haptic_transport"] = primaryControlAvailable ? "rfcomm10" : authorized && moreSettings != nil ? "ble" as Any : NSNull()
         result["audio_data_continuity_verified"] = false
-        result["transport_validation"] = "10号通道已由用户在固件2.0.2.4实测震动且语音连续；当前调用不采集音频验证"
+        result["transport_validation"] = "Channel 10 haptic verified on firmware 2.0.2.4 with continuous audio; this call does not capture audio for verification"
         result["wallpaper_transport_available"] = primaryControlAvailable
         result["wallpaper_requires_verified_backup"] = true
         result["usb_connected"] = !connectedUSBVolumes().isEmpty
@@ -133,7 +133,7 @@ extension Probe {
         guard serialPulse == nil, pulseWorkflow == nil, pending.isEmpty, settingsPhase == nil, !bluetoothOperation else {
             agentReply(id, ["ok": false, "error": "busy"]); return
         }
-        guard primaryControlAvailable, peripheral == nil else { agentReply(id, ["ok": false, "error": "请先连接音频蓝牙并释放BLE控制连接"]); return }
+        guard primaryControlAvailable, peripheral == nil else { agentReply(id, ["ok": false, "error": "Connect Bluetooth audio and release BLE control first"]); return }
         if interactiveTest == nil { interactiveTest = InteractiveSerialTest(probe: self) }
         interactiveTest?.startAgent(id: id, kind: .led, ledHold: duration)
     }
@@ -153,7 +153,7 @@ extension Probe {
             workflow.inputUID = devices.first(where: { $0.id == input })?.uid
         }
         pulseWorkflow = workflow
-        log("自动震动流程开始：连接控制、触发、恢复设置、返回音频。")
+        log("Auto-vibrate workflow started: connecting control, triggering pulse, restoring settings, returning to audio.")
         if !(authorized && moreSettings != nil) { rescan() }
     }
     func returnPulseToAudio(_ error: String? = nil) {
@@ -164,7 +164,7 @@ extension Probe {
         if let p = peripheral { central.cancelPeripheralConnection(p) }
         guard let device = SystemBattery.device() else { finishAgentPulse(audioReady: false); return }
         bluetoothOperation = true
-        log("震动流程：恢复音频蓝牙连接。")
+        log("Vibrate workflow: restoring Bluetooth audio connection.")
         performClassicConnection(device, disconnect: false, source: "pulse-restore")
     }
     func finishAgentPulse(audioReady: Bool) {
@@ -172,15 +172,15 @@ extension Probe {
         var inputRestored = audioReady
         if audioReady, let uid = workflow.inputUID {
             do { try AudioRouting.select(uid: uid, direction: .input) }
-            catch { inputRestored = false; workflow.error = "音频连接已恢复，但输入选择恢复失败" }
+            catch { inputRestored = false; workflow.error = "Audio connection restored, but input device selection failed to restore" }
         }
         let ok = workflow.restored && audioReady && inputRestored && workflow.error == nil
         agentReply(workflow.id, ["ok": ok, "settings_restored": workflow.restored, "audio_connected": audioReady,
                                 "input_restored": inputRestored, "elapsed_seconds": Date().timeIntervalSince(workflow.started),
-                                "error": workflow.error as Any? ?? (ok ? NSNull() : "恢复未全部确认")])
-        log(ok ? "PASS：自动震动流程完成，降噪及音频输入已恢复。" : "自动震动流程未全部完成，请检查日志。")
+                                "error": workflow.error as Any? ?? (ok ? NSNull() : "Restoration not fully confirmed")])
+        log(ok ? "PASS: Auto-vibrate workflow complete; noise reduction and audio input restored." : "Auto-vibrate workflow incomplete; check log.")
         pulseWorkflow = nil; refreshBatteryDisplay()
-        summaryLabel.stringValue = audioReady ? "音频已恢复 · 可再次点击震动一下" : "音频恢复未成功，请检查连接"
+        summaryLabel.stringValue = audioReady ? "Audio Restored · Ready to Vibrate Again" : "Audio restoration failed; check connection"
     }
     func samplePowerState() {
         guard Date().timeIntervalSince(lastPowerSampleAt) >= 60 else { return }
@@ -304,13 +304,13 @@ extension Probe {
         switch workflow.stage {
         case .connecting:
             if authorized, let settings = moreSettings, pending.isEmpty, settingsPhase == nil {
-                if settings[9] != 1 { returnPulseToAudio("请先开启震动反馈"); return }
+                if settings[9] != 1 { returnPulseToAudio("Enable haptic feedback first"); return }
                 workflow.stage = .pulse; workflow.stageStarted = Date(); beginNoiseFeedbackTest()
-            } else if Date().timeIntervalSince(workflow.stageStarted) > 35 { returnPulseToAudio("控制连接未就绪，可能需要设备进入配对模式") }
+            } else if Date().timeIntervalSince(workflow.stageStarted) > 35 { returnPulseToAudio("Control connection not ready; device may need pairing mode") }
         case .pulse:
             if workflow.restored { returnPulseToAudio() }
-            else if settingsPhase == nil && pending.isEmpty { returnPulseToAudio("降噪变更或恢复未得到确认") }
-            else if Date().timeIntervalSince(workflow.stageStarted) > 25 { returnPulseToAudio("设置操作超时，原设置恢复未确认") }
+            else if settingsPhase == nil && pending.isEmpty { returnPulseToAudio("Noise reduction change or restore was not confirmed") }
+            else if Date().timeIntervalSince(workflow.stageStarted) > 25 { returnPulseToAudio("Settings operation timed out; original setting restore unconfirmed") }
         case .returning:
             let devicePresent = (try? AudioRouting.devices())?.contains(where: { $0.name.contains(DeviceConfig.serialSuffix) && $0.inputChannels > 0 }) == true
             if !bluetoothOperation && SystemBattery.device()?.isConnected() == true && devicePresent { finishAgentPulse(audioReady: true) }

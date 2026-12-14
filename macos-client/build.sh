@@ -19,8 +19,8 @@ cat > 'build/Mic Pro Probe.app/Contents/Info.plist' <<'PLIST'
 <key>CFBundleVersion</key><string>2</string>
 <key>LSUIElement</key><true/>
 <key>CFBundlePackageType</key><string>APPL</string>
-<key>NSBluetoothAlwaysUsageDescription</key><string>连接你的 Insta360 Mic Pro，验证蓝牙控制服务并读取设备设置。</string>
-<key>NSBluetoothPeripheralUsageDescription</key><string>连接你的 Insta360 Mic Pro，读取设备设置。</string>
+<key>NSBluetoothAlwaysUsageDescription</key><string>Connect to your Insta360 Mic Pro to read device telemetry, settings, audio stream, and manage E-Ink wallpapers.</string>
+<key>NSBluetoothPeripheralUsageDescription</key><string>Connect to your Insta360 Mic Pro to read device telemetry and settings.</string>
 </dict></plist>
 PLIST
 /usr/libexec/PlistBuddy -c "Add CFBundleShortVersionString string ${micpro_app_version}" 'build/Mic Pro Probe.app/Contents/Info.plist'

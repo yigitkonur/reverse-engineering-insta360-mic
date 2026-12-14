@@ -46,39 +46,39 @@ final class WallpaperReadPlan {
         return wallpaperFrame(command,Data([UInt8(message & 255),UInt8(message >> 8)]) + body)
     }
     func consume(_ frame: Frame) -> Data? {
-        guard frame.sequence >> 14 == 0 else { fail("暂不支持分段文件帧"); return nil }
+        guard frame.sequence >> 14 == 0 else { fail("Segmented file frames are not supported"); return nil }
         if state == .selecting || state == .manifest {
             guard let pending = pending, frame.command == pending.0, frame.payload.count >= 3, little16(frame.payload,0) == pending.1 else { return nil }
             self.pending = nil
-            guard frame.payload[2] == 0 else { fail("设备拒绝壁纸读取"); return nil }
+            guard frame.payload[2] == 0 else { fail("Device rejected wallpaper read"); return nil }
             let body = Data(frame.payload.dropFirst(3))
-            if state == .selecting { guard body.isEmpty else { fail("选择回复格式未知"); return nil }; state = .manifest }
+            if state == .selecting { guard body.isEmpty else { fail("Unexpected wallpaper selection response format"); return nil }; state = .manifest }
             else {
-                guard body.count == 17, body[0] == 3, little32(body,1) == 0 else { fail("壁纸元数据清单格式不匹配"); return nil }
+                guard body.count == 17, body[0] == 3, little32(body,1) == 0 else { fail("Wallpaper metadata manifest format mismatch"); return nil }
                 size = Int(little32(body,5)); wholeCRC = little16(body,9); interval = Int(little16(body,11)); count = Int(little32(body,13))
-                guard (1...0x38000).contains(size), (1...5000).contains(count), (1...100).contains(interval), count <= size, size <= count*213 else { fail("壁纸清单范围不合法"); return nil }
+                guard (1...0x38000).contains(size), (1...5000).contains(count), (1...100).contains(interval), count <= size, size <= count*213 else { fail("Wallpaper manifest values out of range"); return nil }
                 manifest = body; missingCRC = wholeCRC == 0; state = .receiving
             }
             return nil
         }
         guard state == .receiving else { return nil }
         if frame.command == 0x32 {
-            if chunks.count != count { fail("设备结束传输，但文件不完整") }
+            if chunks.count != count { fail("Device ended transfer with incomplete file") }
             return nil
         }
         guard frame.command == 0x31, frame.payload.count >= 9 else { return nil }
         let seq = Int(little32(frame.payload,0)); let length = Int(little16(frame.payload,4)); let crc = little16(frame.payload,6)
         let bytes = Data(frame.payload.dropFirst(8))
-        guard seq < count, seq <= contiguous + 101, bytes.count == length, (1...213).contains(length) else { fail("壁纸分包序号/长度不合法"); return nil }
-        guard crc == 0 || wallpaperCRC(bytes) == crc else { fail("壁纸分包CRC错误"); return nil }
+        guard seq < count, seq <= contiguous + 101, bytes.count == length, (1...213).contains(length) else { fail("Invalid wallpaper chunk sequence or length"); return nil }
+        guard crc == 0 || wallpaperCRC(bytes) == crc else { fail("Wallpaper chunk CRC mismatch"); return nil }
         if crc == 0 { missingCRC = true }
-        if let previous = chunks[seq], previous != bytes { fail("壁纸重复分包内容冲突"); return nil }
+        if let previous = chunks[seq], previous != bytes { fail("Conflicting duplicate wallpaper chunk"); return nil }
         chunks[seq] = bytes
-        guard chunks.values.reduce(0, { $0 + $1.count }) <= size else { fail("壁纸总长度超出清单"); return nil }
+        guard chunks.values.reduce(0, { $0 + $1.count }) <= size else { fail("Wallpaper total size exceeds manifest"); return nil }
         while chunks[contiguous+1] != nil { contiguous += 1 }
         if chunks.count == count {
             var result = Data(); for i in 0..<count { guard let bytes = chunks[i] else { return nil }; result += bytes }
-            guard result.count == size, wholeCRC == 0 || wallpaperCRC(result) == wholeCRC else { fail("壁纸完整长度/CRC错误"); return nil }
+            guard result.count == size, wholeCRC == 0 || wallpaperCRC(result) == wholeCRC else { fail("Wallpaper total size or CRC mismatch"); return nil }
             file = result; state = .ready
         }
         if contiguous >= 0 && (state == .ready || contiguous - lastACK >= interval) {
@@ -87,6 +87,6 @@ final class WallpaperReadPlan {
         }
         return nil
     }
-    func timeout() { fail("壁纸读取超时，未自动重试或发送清除命令") }
+    func timeout() { fail("Wallpaper read timed out; no automatic retry or erase sent") }
     private func fail(_ value: String) { state = .failed; error = value }
 }

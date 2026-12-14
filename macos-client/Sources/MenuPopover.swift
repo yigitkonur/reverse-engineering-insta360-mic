@@ -23,11 +23,11 @@ final class MenuPopover {
         recording.frame=NSRect(x:103,y:226,width:211,height:20);recording.font = .systemFont(ofSize:10);recording.textColor=MicStyle.muted;root.addSubview(recording)
         codex.frame=NSRect(x:17,y:181,width:302,height:36);codex.bezelStyle = .rounded;codex.font = .systemFont(ofSize:12);codex.target=probe;codex.action=#selector(Probe.showCodexPanel);root.addSubview(codex)
         activity.frame=NSRect(x:22,y:155,width:292,height:19);activity.font = .systemFont(ofSize:10);activity.textColor=MicStyle.muted;root.addSubview(activity)
-        for (popup,y,tag,title) in [(input,115.0,0,"输入"),(output,83.0,1,"输出")] {
+        for (popup,y,tag,title) in [(input,115.0,0,"In"),(output,83.0,1,"Out")] {
             MicStyle.label(title,in:root,frame:NSRect(x:22,y:y+3,width:33,height:18),size:11,muted:true)
-            popup.frame=NSRect(x:61,y:y,width:252,height:25);popup.font = .systemFont(ofSize:11);popup.target=probe;popup.action=#selector(Probe.selectPanelAudio(_:));popup.tag=tag;popup.setAccessibilityLabel(title+"设备");root.addSubview(popup)
+            popup.frame=NSRect(x:61,y:y,width:252,height:25);popup.font = .systemFont(ofSize:11);popup.target=probe;popup.action=#selector(Probe.selectPanelAudio(_:));popup.tag=tag;popup.setAccessibilityLabel(tag == 0 ? "Input Device" : "Output Device");root.addSubview(popup)
         }
-        expand=MicStyle.button("展开控制面板  ⌃⌥M",in:root,frame:NSRect(x:17,y:42,width:302,height:30),target:probe,action:#selector(Probe.showControlPanel),symbol:"sidebar.right")
+        expand=MicStyle.button("Open Control Panel  ⌃⌥M",in:root,frame:NSRect(x:17,y:42,width:302,height:30),target:probe,action:#selector(Probe.showControlPanel),symbol:"sidebar.right")
         feedback.frame=NSRect(x:22,y:8,width:292,height:28);feedback.font = .systemFont(ofSize:10);feedback.textColor=MicStyle.muted;root.addSubview(feedback)
         popover.contentViewController=controller;popover.behavior = .transient;popover.appearance=nil
     }
@@ -35,19 +35,19 @@ final class MenuPopover {
     func update(probe: Probe) {
         guard popover.isShown else{return}
         let connected=SystemBattery.device()?.isConnected() == true,usb=probe.connectedUSBVolumes().first,idle = !probe.deviceTransactionBusy
-        battery.stringValue=probe.batteryLevel.map{"\($0)%"} ?? "—";battery.toolTip=probe.batteryIsCached ? "上次读取的电量" : "设备/macOS报告值"
+        battery.stringValue=probe.batteryLevel.map{"\($0)%"} ?? "—";battery.toolTip=probe.batteryIsCached ? "Last cached battery reading" : "Reported by device / macOS"
         charging.stringValue=probe.chargingLabel;charging.textColor=probe.currentBatteryPower?.info.powerType == 1 ? MicStyle.green : MicStyle.muted;charging.toolTip=probe.chargingTooltip
-        connection.stringValue=probe.handoffSuppressed ? "本应用已暂停连接" : usb.map{"USB · "+$0.root.lastPathComponent} ?? (connected ? "蓝牙已连接" : "设备未连接");connection.textColor=connected || usb != nil ? MicStyle.green : MicStyle.muted
+        connection.stringValue=probe.handoffSuppressed ? "Paused for Phone" : usb.map{"USB · "+$0.root.lastPathComponent} ?? (connected ? "Bluetooth Connected" : "Disconnected");connection.textColor=connected || usb != nil ? MicStyle.green : MicStyle.muted
         let text=probe.powerStrings()
         recording.stringValue=text.recording
-        activity.stringValue=text.activity.replacingOccurrences(of:"电脑收音：未检测到软件正在采集",with:"当前没有软件在收音")
-        codex.title="Codex · 剩余 "+probe.codexQuota.summary
-        feedback.stringValue=probe.panelShortcut?.error ?? probe.recordingTransferSnapshot()?["phase"] as? String ?? (idle ? probe.lastActionSummary ?? "设备设置与录音文件在控制面板中" : "设备操作进行中…")
+        activity.stringValue=text.activity.replacingOccurrences(of:"Mac Input: No active capture detected",with:"No app currently capturing audio")
+        codex.title="Codex · "+probe.codexQuota.summary+" left"
+        feedback.stringValue=probe.panelShortcut?.error ?? probe.recordingTransferSnapshot()?["phase"] as? String ?? (idle ? probe.lastActionSummary ?? "Device settings and recordings are in Control Panel" : "Device operation in progress…")
         device.connected=connected;device.recording=probe.currentRecording == true
         let path=UserDefaults.standard.string(forKey:"lastVerifiedWallpaperPNG")
         if previewPath != path {previewPath=path;device.preview=path.flatMap{NSImage(contentsOfFile:$0)}}
         device.needsDisplay=true
-        expand.title="展开控制面板"+(probe.panelShortcut?.selection == 3 ? "" : "  "+(probe.panelShortcut?.label ?? "⌃⌥M"))
+        expand.title="Open Control Panel"+(probe.panelShortcut?.selection == 3 ? "" : "  "+(probe.panelShortcut?.label ?? "⌃⌥M"))
         MicStyle.configureRoutes([input,output]);input.isEnabled=idle;output.isEnabled=idle
     }
 }

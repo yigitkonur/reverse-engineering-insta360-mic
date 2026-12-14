@@ -44,9 +44,9 @@ enum PowerMonitor {
         else if states.contains(where: { $0 == nil }) { running = NSNull() }
         else { running = false }
         let names = clients.map { bundle in
-            if bundle == "cn.shandianshuo.desktop" { return "闪电说" }
+            if bundle == "cn.shandianshuo.desktop" { return "Shandianshuo" }
             if let app = NSWorkspace.shared.runningApplications.first(where: { $0.bundleIdentifier == bundle }), let name = app.localizedName { return name }
-            return bundle.isEmpty ? "未识别的软件" : bundle
+            return bundle.isEmpty ? "Unrecognized App" : bundle
         }
         return ["active_input_client_names": clientDataAvailable ? names as Any : NSNull(), "mic_input_present": !targets.isEmpty, "mic_input_running": running,
                 "active_input_clients": clientDataAvailable ? clients as Any : NSNull()]
