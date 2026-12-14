@@ -374,13 +374,18 @@ def _inspect_bytes(data: bytes, name: str, depth: int) -> dict[str, Any]:
                 for chunk in image.chunks
             ],
         )
-        candidates = (("raw", raw),) + tuple(
-            (f"expanded-{index}", part)
-            for index, part in enumerate(expanded_parts)
-        )
-        for child_name, child in candidates:
-            if detect_format(child) != "unknown":
-                children.append(_inspect_bytes(child, child_name, depth + 1))
+        if detect_format(raw) != "unknown":
+            children.append(_inspect_bytes(raw, "raw", depth + 1))
+        if expanded_parts:
+            joined = b"".join(expanded_parts)
+            if len(expanded_parts) > 1 and detect_format(joined) != "unknown":
+                children.append(_inspect_bytes(joined, "expanded", depth + 1))
+            else:
+                for index, part in enumerate(expanded_parts):
+                    if detect_format(part) != "unknown":
+                        children.append(
+                            _inspect_bytes(part, f"expanded-{index}", depth + 1)
+                        )
     elif format_name == "sdfs":
         archive = parse_sdfs(data)
         report.update(

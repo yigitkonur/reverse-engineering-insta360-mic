@@ -1,0 +1,349 @@
+import Foundation
+import IOBluetooth
+
+/// Guarded Port 10 direct session for physical authorization (0x100E), full 18-setting read, and guarded whole-group SET.
+final class Port10DirectSession: NSObject, IOBluetoothRFCOMMChannelDelegate {
+    enum Mode { case idle, authorize, settingsGet, settingsSet }
+
+    weak var probe: Probe?
+    private(set) var mode: Mode = .idle
+    private var channel: IOBluetoothRFCOMMChannel?
+    private var stream = FrameStream()
+    private var timer: Timer?
+
+    private var requestID: String?
+    private var startedAt: Date?
+    private var waitTimeout: TimeInterval = 60
+    private var pending: (UInt16, UInt16)?
+    private var messageID: UInt16 = 0x900
+    private var stage = "idle"
+
+    private var identity: Data?
+    private var commonData: Data?
+    private var moreData: Data?
+    private var recAttrsData: Data?
+    private var batteryInfo: BatteryInfo?
+
+    // For guarded settingsSet
+    private var setGroup: TXSettingsCodec.Group?
+    private var setField: String?
+    private var setValue: String?
+    private var baselineGroupBytes: Data?
+    private var proposedGroupBytes: Data?
+    private var beforeSemantic: Any?
+    private var afterSemantic: Any?
+    private var setSent = false
+
+    var active: Bool { mode != .idle }
+
+    init(probe: Probe) {
+        self.probe = probe
+        super.init()
+    }
+
+    func startAuthorize(id: String, timeout: TimeInterval = 90) {
+        waitTimeout = max(10, min(180, timeout))
+        start(id: id, mode: .authorize)
+    }
+
+    func startSettingsGet(id: String) {
+        waitTimeout = 15
+        start(id: id, mode: .settingsGet)
+    }
+
+    func startSettingsSet(id: String, group: TXSettingsCodec.Group, field: String, value: String) {
+        self.setGroup = group
+        self.setField = field
+        self.setValue = value
+        self.waitTimeout = 15
+        start(id: id, mode: .settingsSet)
+    }
+
+    private func start(id: String, mode: Mode) {
+        guard let probe = probe else { return }
+        guard !active, !probe.deviceTransactionBusy else {
+            probe.agentReply(id, ["ok": false, "error": "busy"])
+            return
+        }
+        guard !probe.handoffSuppressed else {
+            probe.agentReply(id, ["ok": false, "error": "handed_off; return-to-mac required"])
+            return
+        }
+        guard let device = SystemBattery.device(), device.isConnected(), probe.primaryControlAvailable else {
+            probe.agentReply(id, ["ok": false, "error": "port10_control_unavailable"])
+            return
+        }
+        self.requestID = id
+        self.mode = mode
+        self.startedAt = Date()
+        self.stream = FrameStream()
+        self.pending = nil
+        self.identity = nil
+        self.commonData = nil
+        self.moreData = nil
+        self.recAttrsData = nil
+        self.batteryInfo = nil
+        self.baselineGroupBytes = nil
+        self.proposedGroupBytes = nil
+        self.setSent = false
+        self.stage = "opening"
+
+        probe.log("Port 10 direct session starting (\(mode))")
+        var ch: IOBluetoothRFCOMMChannel?
+        let res = device.openRFCOMMChannelAsync(&ch, withChannelID: 10, delegate: self)
+        self.channel = ch
+        if res != kIOReturnSuccess {
+            finish(error: String(format: "port10_open_failed_0x%08X", res))
+            return
+        }
+        let t = Timer(timeInterval: 0.2, repeats: true) { [weak self] _ in self?.tick() }
+        timer = t
+        RunLoop.main.add(t, forMode: .common)
+    }
+
+    private func tick() {
+        guard let started = startedAt else { return }
+        if Date().timeIntervalSince(started) > waitTimeout {
+            finish(error: stage == "waiting_button" ? "authorization_timeout_waiting_for_power_button" : "port10_timeout")
+        }
+    }
+
+    private func send(_ cmd: UInt16, body: Data) {
+        guard let ch = channel else { finish(error: "channel_closed"); return }
+        messageID &+= 1
+        pending = (cmd, messageID)
+        let payload = Data([UInt8(messageID & 0xFF), UInt8(messageID >> 8)]) + body
+        var bytes = Array(wallpaperFrame(cmd, payload))
+        if cmd == 0x1015 { probe?.lastControlMutationAt = Date() }
+        let res = bytes.withUnsafeMutableBytes { ch.writeSync($0.baseAddress, length: UInt16($0.count)) }
+        if res != kIOReturnSuccess {
+            finish(error: String(format: "port10_write_failed_0x%08X", res))
+        }
+    }
+
+    func rfcommChannelOpenComplete(_ rfcommChannel: IOBluetoothRFCOMMChannel!, status error: IOReturn) {
+        DispatchQueue.main.async { [weak self] in
+            guard let self = self, self.active else { return }
+            guard error == kIOReturnSuccess else {
+                self.finish(error: String(format: "port10_open_status_0x%08X", error))
+                return
+            }
+            self.channel = rfcommChannel
+            self.stage = "identity"
+            self.send(0x1009, body: Data())
+        }
+    }
+
+    func rfcommChannelData(_ rfcommChannel: IOBluetoothRFCOMMChannel!, data dataPointer: UnsafeMutableRawPointer!, length dataLength: Int) {
+        let chunk = Data(bytes: dataPointer, count: dataLength)
+        DispatchQueue.main.async { [weak self] in
+            guard let self = self, self.active else { return }
+            for frame in self.stream.append(chunk) {
+                self.handleFrame(frame)
+                if !self.active { break }
+            }
+        }
+    }
+
+    func rfcommChannelClosed(_ rfcommChannel: IOBluetoothRFCOMMChannel!) {
+        DispatchQueue.main.async { [weak self] in
+            guard let self = self, self.active else { return }
+            self.channel = nil
+            self.finish(error: "port10_closed_before_completion")
+        }
+    }
+
+    private func handleFrame(_ frame: Frame) {
+        guard frame.sequence >> 14 == 0 else { return }
+        if frame.command == 0x100E && stage == "waiting_button", let id = identity {
+            probe?.log("Port 10: received 0x100E physical power-button confirmation!")
+            stage = "auth_recheck"
+            send(0x100D, body: id)
+            return
+        }
+        guard let pending = pending, frame.command == pending.0, frame.payload.count >= 3,
+              little16(frame.payload, 0) == pending.1 else { return }
+        self.pending = nil
+        let status = frame.payload[2]
+        let body = Data(frame.payload.dropFirst(3))
+
+        switch stage {
+        case "identity":
+            guard status == 0, body.count >= 34, body[0] == 1 else { finish(error: "invalid_identity_response"); return }
+            let raw = Data(body[1..<33])
+            let serial = String(decoding: raw.dropFirst(16).prefix(while: { $0 != 0 }), as: UTF8.self)
+            guard serial.hasSuffix(DeviceConfig.serialSuffix) else { finish(error: "serial_suffix_mismatch"); return }
+            identity = raw
+            stage = "auth"
+            send(0x100D, body: raw)
+
+        case "auth", "auth_recheck":
+            guard status == 0, body.count == 33, body.prefix(32) == identity else { finish(error: "invalid_auth_response"); return }
+            if body[32] == 1 {
+                if mode == .authorize && stage == "auth" {
+                    stage = "waiting_button"
+                    probe?.log("Port 10: waiting for single physical power-button press on TX...")
+                    return
+                }
+                finish(error: "needs_physical_authorization")
+                return
+            }
+            guard body[32] == 0, let id = identity else { finish(error: "unknown_auth_state"); return }
+            probe?.authorized = true
+            probe?.identity = id
+            if mode == .settingsSet, let grp = setGroup {
+                stage = "set_baseline"
+                send(0x1014, body: groupQueryBody(grp, id: id))
+            } else {
+                stage = "common"
+                send(0x1014, body: groupQueryBody(.txCommon, id: id))
+            }
+
+        case "common":
+            guard status == 0, let id = identity,
+                  let vals = try? settingsResponse(body, identity: id, group: 0x1000) else {
+                finish(error: "invalid_common_response"); return
+            }
+            commonData = vals
+            probe?.latestCommon = vals
+            stage = "more"
+            send(0x1014, body: groupQueryBody(.txMore, id: id))
+
+        case "more":
+            guard status == 0, let id = identity,
+                  let vals = try? settingsResponse(body, identity: id, group: 0x1012) else {
+                finish(error: "invalid_more_response"); return
+            }
+            moreData = vals
+            probe?.latestMore = vals
+            probe?.moreSettings = vals
+            stage = "rec_attrs"
+            send(0x1014, body: Data([0x17, 0x10, 0, 0]) + id)
+
+        case "rec_attrs":
+            if status == 0, let id = identity, body.count == 55, body.prefix(32) == id,
+               little16(body, 32) == 0x1017, body.suffix(3) == Data([0, 0, 0]) {
+                recAttrsData = Data(body[34..<52])
+            }
+            stage = "battery"
+            send(0x1005, body: Data())
+
+        case "battery":
+            if status == 0, let id = identity {
+                batteryInfo = BatteryInfo.decode(body, identity: id)
+                if let b = batteryInfo {
+                    probe?.batteryPowerReading = BatteryPowerReading(info: b, at: Date())
+                    probe?.batteryLevel = b.percent
+                }
+            }
+            finish(error: nil)
+
+        case "set_baseline":
+            guard status == 0, let id = identity, let grp = setGroup, let field = setField, let value = setValue,
+                  let vals = try? settingsResponse(body, identity: id, group: grp.code) else {
+                finish(error: "invalid_baseline_settings"); return
+            }
+            do {
+                let plan = try TXSettingsCodec.planChange(group: grp, data: vals, field: field, value: value)
+                baselineGroupBytes = vals
+                proposedGroupBytes = plan.proposed
+                beforeSemantic = plan.before
+                afterSemantic = plan.after
+                stage = "set_guard"
+                send(0x1014, body: groupQueryBody(grp, id: id))
+            } catch {
+                finish(error: "invalid_or_unchanged_setting_value")
+            }
+
+        case "set_guard":
+            guard status == 0, let id = identity, let grp = setGroup, let expectedBase = baselineGroupBytes,
+                  let proposed = proposedGroupBytes,
+                  let vals = try? settingsResponse(body, identity: id, group: grp.code),
+                  vals == expectedBase else {
+                finish(error: "commit_guard_mismatch_aborted"); return
+            }
+            guard !setSent else { finish(error: "duplicate_set_blocked"); return }
+            setSent = true
+            stage = "set_write"
+            let writeBody = Data([1, UInt8(grp.code & 0xFF), UInt8(grp.code >> 8)]) + id + proposed
+            send(0x1015, body: writeBody)
+
+        case "set_write":
+            guard status == 0, body.isEmpty, let id = identity, let grp = setGroup else {
+                finish(error: "device_rejected_set_status_\(status)"); return
+            }
+            stage = "set_verify"
+            send(0x1014, body: groupQueryBody(grp, id: id))
+
+        case "set_verify":
+            guard status == 0, let id = identity, let grp = setGroup, let proposed = proposedGroupBytes,
+                  let vals = try? settingsResponse(body, identity: id, group: grp.code) else {
+                finish(error: "postflight_readback_failed"); return
+            }
+            if grp == .txCommon { commonData = vals; probe?.latestCommon = vals }
+            else { moreData = vals; probe?.latestMore = vals; probe?.moreSettings = vals }
+            if vals != proposed {
+                finish(error: "postflight_mismatch_after_set")
+                return
+            }
+            finish(error: nil)
+
+        default:
+            break
+        }
+    }
+
+    private func groupQueryBody(_ group: TXSettingsCodec.Group, id: Data) -> Data {
+        Data([UInt8(group.code & 0xFF), UInt8(group.code >> 8), 0, 0]) + id
+    }
+
+    private func finish(error: String?) {
+        timer?.invalidate()
+        timer = nil
+        let finishedMode = mode
+        mode = .idle
+        stage = "idle"
+        if let ch = channel {
+            _ = ch.close()
+            channel = nil
+        }
+        var reply: [String: Any] = ["ok": error == nil]
+        if let error = error { reply["error"] = error }
+        if finishedMode == .authorize || finishedMode == .settingsGet {
+            reply["authorized"] = error == nil
+            if let c = commonData, let decoded = try? TXSettingsCodec.decode(group: .txCommon, data: c) {
+                reply["tx_common"] = decoded
+                reply["tx_common_hex"] = c.map { String(format: "%02x", $0) }.joined(separator: " ")
+            }
+            if let m = moreData, let decoded = try? TXSettingsCodec.decode(group: .txMore, data: m) {
+                reply["tx_more"] = decoded
+                reply["tx_more_hex"] = m.map { String(format: "%02x", $0) }.joined(separator: " ")
+            }
+            if let r = recAttrsData {
+                reply["recording_attrs_hex"] = r.map { String(format: "%02x", $0) }.joined(separator: " ")
+                reply["auto_delete_after_transfer"] = r[3] != 0
+            }
+            if let b = batteryInfo {
+                reply["battery"] = [
+                    "percent": b.percent,
+                    "power_connected": b.powerType == 1,
+                    "charging": b.powerType == 1 && b.percent < 100,
+                ]
+            }
+        } else if finishedMode == .settingsSet {
+            reply["group"] = setGroup?.rawValue ?? ""
+            reply["field"] = setField ?? ""
+            reply["before"] = beforeSemantic ?? NSNull()
+            reply["after"] = afterSemantic ?? NSNull()
+            reply["before_hex"] = baselineGroupBytes?.map { String(format: "%02x", $0) }.joined(separator: " ") ?? ""
+            reply["after_hex"] = proposedGroupBytes?.map { String(format: "%02x", $0) }.joined(separator: " ") ?? ""
+            reply["verified"] = error == nil
+        }
+        let id = requestID
+        requestID = nil
+        if let id = id {
+            probe?.agentReply(id, reply)
+        }
+        probe?.refreshBatteryDisplay()
+    }
+}

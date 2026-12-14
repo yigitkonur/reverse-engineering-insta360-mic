@@ -154,3 +154,30 @@ def test_cli_inspects_local_firmware(tmp_path: Path, capsys: pytest.CaptureFixtu
     assert main(["inspect-firmware", str(path)]) == 0
     report = json.loads(capsys.readouterr().out)
     assert report["format"] == "aota"
+
+
+def test_inspect_path_joins_multi_chunk_actions_xz_container(tmp_path: Path) -> None:
+    inner = synthetic_aota([("sdfs.bin", synthetic_sdfs("asset.res", b"resource"))])
+    midpoint = len(inner) // 2
+    header = bytearray(0x200)
+    header[:8] = b"ACTHHTCA"
+    raw = b"boot"
+    struct.pack_into("<III", header, 0x08, 0x13001235, 0x62, 0)
+    struct.pack_into("<I", header, 0x18, len(raw))
+    struct.pack_into("<I", header, 0x1C, (~sum32(raw)) & 0xFFFFFFFF)
+    struct.pack_into("<I", header, 0x24, len(header))
+    struct.pack_into("<I", header, 0x20, (~sum32(header)) & 0xFFFFFFFF)
+    actions = bytearray(header + raw)
+    for part in (inner[:midpoint], inner[midpoint:]):
+        packed = lzma.compress(part, format=lzma.FORMAT_XZ)
+        actions += b"LZMA" + struct.pack("<III", 0x10, len(packed), len(part)) + packed
+    outer = synthetic_aota([("TEMP.bin", bytes(actions))])
+    path = tmp_path / "multi_chunk.bin"
+    path.write_bytes(outer)
+    report = inspect_path(path)
+    temp_report = report["children"][0]
+    assert temp_report["format"] == "actions"
+    assert len(temp_report["chunks"]) == 2
+    inner_report = temp_report["children"][0]
+    assert inner_report["format"] == "aota"
+    assert inner_report["children"][0]["format"] == "sdfs"

@@ -5,7 +5,7 @@ import io
 from pathlib import Path
 from typing import Literal, Sequence
 
-from PIL import Image, ImageOps
+from PIL import Image, ImageDraw, ImageEnhance, ImageFont, ImageOps
 
 from .frames import crc16_x25
 
@@ -23,12 +23,30 @@ PALETTE: dict[int, tuple[int, int, int]] = {
     5: (0, 80, 150),
     6: (50, 100, 70),
 }
+PALETTE_NAMES: dict[str, int] = {
+    "black": 0,
+    "white": 1,
+    "yellow": 2,
+    "red": 3,
+    "blue": 5,
+    "green": 6,
+}
 FitMode = Literal["contain", "cover"]
 DitherMode = Literal["floyd-steinberg", "none"]
+LabelPosition = Literal["bottom", "top"]
 
 
 class WallpaperError(ValueError):
     """Raised when a local wallpaper artifact violates the recovered format."""
+
+
+def _palette_rgb(name: str) -> tuple[int, int, int]:
+    key = name.strip().lower()
+    if key not in PALETTE_NAMES:
+        raise WallpaperError(
+            f"unsupported palette color {name!r}; choose from {', '.join(PALETTE_NAMES)}"
+        )
+    return PALETTE[PALETTE_NAMES[key]]
 
 
 def _nearest_palette_index(rgb: Sequence[float]) -> int:
@@ -43,26 +61,103 @@ def _nearest_palette_index(rgb: Sequence[float]) -> int:
     )
 
 
-def _fit_image(image: Image.Image, fit: FitMode) -> Image.Image:
+def _load_label_font(size: int) -> ImageFont.FreeTypeFont | ImageFont.ImageFont:
+    for candidate in (
+        "/System/Library/Fonts/Helvetica.ttc",
+        "/System/Library/Fonts/SFNS.ttf",
+        "/System/Library/Fonts/Supplemental/Arial Bold.ttf",
+        "/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf",
+    ):
+        if Path(candidate).is_file():
+            try:
+                return ImageFont.truetype(candidate, size=size)
+            except OSError:
+                continue
+    return ImageFont.load_default()
+
+
+def _draw_label_banner(
+    panel_image: Image.Image,
+    label: str,
+    *,
+    position: LabelPosition,
+    text_color: str,
+    banner_color: str,
+) -> Image.Image:
+    cleaned = label.strip()
+    if not cleaned:
+        return panel_image
+    if position not in {"bottom", "top"}:
+        raise WallpaperError(f"unsupported label position: {position}")
+    result = panel_image.copy()
+    draw = ImageDraw.Draw(result)
+    fg = _palette_rgb(text_color)
+    bg = _palette_rgb(banner_color)
+    font = _load_label_font(20)
+    bbox = draw.textbbox((0, 0), cleaned, font=font)
+    text_w = bbox[2] - bbox[0]
+    text_h = bbox[3] - bbox[1]
+    if text_w > WIDTH - 16:
+        font = _load_label_font(15)
+        bbox = draw.textbbox((0, 0), cleaned, font=font)
+        text_w = bbox[2] - bbox[0]
+        text_h = bbox[3] - bbox[1]
+    bar_h = min(44, max(28, text_h + 12))
+    bar_y0 = HEIGHT - bar_h if position == "bottom" else 0
+    bar_y1 = bar_y0 + bar_h
+    draw.rectangle([(0, bar_y0), (WIDTH, bar_y1)], fill=bg)
+    text_x = max(6, (WIDTH - text_w) // 2 - bbox[0])
+    text_y = bar_y0 + (bar_h - text_h) // 2 - bbox[1]
+    draw.text((text_x, text_y), cleaned, fill=fg, font=font)
+    return result
+
+
+def _fit_image(
+    image: Image.Image,
+    fit: FitMode,
+    *,
+    background: str = "white",
+    saturation: float = 1.0,
+    label: str | None = None,
+    label_position: LabelPosition = "bottom",
+    label_color: str = "white",
+    label_bg: str = "black",
+) -> Image.Image:
+    if not 0.0 <= saturation <= 2.0:
+        raise WallpaperError("saturation must be between 0.0 and 2.0")
+    bg_rgb = _palette_rgb(background)
     transposed = ImageOps.exif_transpose(image).convert("RGBA")
-    white = Image.new("RGBA", transposed.size, "white")
-    white.alpha_composite(transposed)
-    rgb = white.convert("RGB")
+    backdrop = Image.new("RGBA", transposed.size, (*bg_rgb, 255))
+    backdrop.alpha_composite(transposed)
+    rgb = backdrop.convert("RGB")
     if fit == "cover":
-        return ImageOps.fit(
-            rgb, (WIDTH, META_HEIGHT), method=Image.Resampling.LANCZOS
+        panel = ImageOps.fit(
+            rgb, (WIDTH, HEIGHT), method=Image.Resampling.LANCZOS
         )
-    if fit == "contain":
+    elif fit == "contain":
         contained = ImageOps.contain(
-            rgb, (WIDTH, META_HEIGHT), method=Image.Resampling.LANCZOS
+            rgb, (WIDTH, HEIGHT), method=Image.Resampling.LANCZOS
         )
-        canvas = Image.new("RGB", (WIDTH, META_HEIGHT), "white")
-        canvas.paste(
+        panel = Image.new("RGB", (WIDTH, HEIGHT), bg_rgb)
+        panel.paste(
             contained,
-            ((WIDTH - contained.width) // 2, (META_HEIGHT - contained.height) // 2),
+            ((WIDTH - contained.width) // 2, (HEIGHT - contained.height) // 2),
         )
-        return canvas
-    raise WallpaperError(f"unsupported fit mode: {fit}")
+    else:
+        raise WallpaperError(f"unsupported fit mode: {fit}")
+    if saturation != 1.0:
+        panel = ImageEnhance.Color(panel).enhance(saturation)
+    if label:
+        panel = _draw_label_banner(
+            panel,
+            label,
+            position=label_position,
+            text_color=label_color,
+            banner_color=label_bg,
+        )
+    canvas = Image.new("RGB", (WIDTH, META_HEIGHT), bg_rgb)
+    canvas.paste(panel, (0, 0))
+    return canvas
 
 
 def quantize(image: Image.Image, dither: DitherMode) -> list[int]:
@@ -83,7 +178,7 @@ def quantize(image: Image.Image, dither: DitherMode) -> list[int]:
             old = pixels[position]
             index = _nearest_palette_index(old)
             indices.append(index)
-            if dither == "none":
+            if dither == "none" or y >= HEIGHT:
                 continue
             chosen = PALETTE[index]
             error = [old[channel] - chosen[channel] for channel in range(3)]
@@ -94,7 +189,7 @@ def quantize(image: Image.Image, dither: DitherMode) -> list[int]:
                 (1, 1, 1 / 16),
             ):
                 target_x, target_y = x + dx, y + dy
-                if 0 <= target_x < WIDTH and 0 <= target_y < META_HEIGHT:
+                if 0 <= target_x < WIDTH and 0 <= target_y < HEIGHT:
                     target = pixels[target_y * WIDTH + target_x]
                     for channel in range(3):
                         target[channel] = min(
@@ -146,6 +241,12 @@ def prepare_wallpaper(
     *,
     fit: FitMode = "contain",
     dither: DitherMode = "floyd-steinberg",
+    background: str = "white",
+    saturation: float = 1.0,
+    label: str | None = None,
+    label_position: LabelPosition = "bottom",
+    label_color: str = "white",
+    label_bg: str = "black",
 ) -> dict[str, object]:
     destinations = (panel.expanduser(), metadata.expanduser())
     if destinations[0] == destinations[1]:
@@ -157,7 +258,16 @@ def prepare_wallpaper(
         with Image.open(source.expanduser()) as opened:
             if opened.width * opened.height > 50_000_000:
                 raise WallpaperError("input exceeds the 50-megapixel safety limit")
-            fitted = _fit_image(opened, fit)
+            fitted = _fit_image(
+                opened,
+                fit,
+                background=background,
+                saturation=saturation,
+                label=label,
+                label_position=label_position,
+                label_color=label_color,
+                label_bg=label_bg,
+            )
     except WallpaperError:
         raise
     except (OSError, ValueError) as exc:
@@ -188,6 +298,9 @@ def prepare_wallpaper(
         "sha256": hashlib.sha256(panel_data).hexdigest(),
         "fit": fit,
         "dither": dither,
+        "background": background,
+        "saturation": saturation,
+        "label": label,
         "palette_index_counts": {
             str(index): metadata_indices[: WIDTH * HEIGHT].count(index)
             for index in PALETTE

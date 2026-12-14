@@ -1,0 +1,166 @@
+#!/usr/bin/env python3
+"""Local Agent CLI for Insta360 Mic Pro macOS client (no network listener)."""
+import argparse, json, os, sys, time, uuid
+from pathlib import Path
+
+root = Path.home() / 'Library' / 'Application Support' / 'MicProMac' / 'logs' / 'agent'
+ACTIONS = (
+    'status',
+    'authorize',
+    'settings-get',
+    'settings-set',
+    'lc3-record',
+    'lc3-monitor',
+    'lc3-status',
+    'wallpaper-render',
+    'wallpaper-backup',
+    'wallpaper-upload',
+    'wallpaper-restore',
+    'recordings-list',
+    'recordings-download',
+    'recordings-progress',
+    'recordings-cancel',
+    'vibrate',
+    'blink',
+    'handoff-to-phone',
+    'return-to-mac',
+)
+PALETTE_CHOICES = ('black', 'white', 'yellow', 'red', 'blue', 'green')
+
+parser = argparse.ArgumentParser(description=__doc__)
+parser.add_argument('action', choices=ACTIONS)
+parser.add_argument('--duration', type=float)
+parser.add_argument('--timeout', type=float, help='Authorization wait timeout in seconds (10..180)')
+parser.add_argument('--seconds', type=float, help='48 kHz LC3 recording duration in seconds (1..300)')
+parser.add_argument('--out', help='Output file path for lc3-record or wallpaper-render')
+parser.add_argument('--monitor', action='store_true', help='Also play 48 kHz LC3 audio live while recording')
+parser.add_argument('--subaction', choices=('start', 'stop'), default='start', help='Action for lc3-monitor')
+parser.add_argument('--group', choices=('tx_common', 'tx_more'), help='Setting group for settings-set')
+parser.add_argument('--field', help='Setting field name for settings-set')
+parser.add_argument('--value', help='Proposed semantic value for settings-set')
+parser.add_argument('--image')
+parser.add_argument('--backup')
+parser.add_argument('--fit', choices=('contain', 'cover'), default='contain')
+parser.add_argument('--no-dither', action='store_true')
+parser.add_argument('--background', choices=PALETTE_CHOICES, default='white')
+parser.add_argument('--saturation', type=float, default=1.25)
+parser.add_argument('--label', help='Optional E-Ink banner label text for wallpaper-render')
+parser.add_argument('--label-position', choices=('bottom', 'top'), default='bottom')
+parser.add_argument('--label-color', choices=PALETTE_CHOICES, default='white')
+parser.add_argument('--label-bg', choices=PALETTE_CHOICES, default='black')
+parser.add_argument('--file-id', type=int)
+parser.add_argument('--fragment', type=int)
+parser.add_argument('--max-bytes', type=int, help='Bluetooth manifest byte limit; fail before accepting file payload')
+parser.add_argument('--transport', choices=('auto', 'bluetooth', 'usb'), default='auto')
+parser.add_argument('--usb-root')
+parser.add_argument('--relative-path')
+parser.add_argument('--request-id')
+parser.add_argument('--async', dest='asynchronous', action='store_true')
+
+args = parser.parse_args()
+if args.duration is not None and (args.action != 'blink' or not 0.2 <= args.duration <= 3):
+    parser.error('--duration requires blink and a value between 0.2 and 3 seconds')
+if args.action in ('wallpaper-upload', 'wallpaper-restore') and (not args.backup or (args.action == 'wallpaper-upload' and not args.image)):
+    parser.error('wallpaper-upload needs --image and --backup; wallpaper-restore needs --backup')
+if args.action == 'wallpaper-render' and (not args.image or not args.out):
+    parser.error('wallpaper-render needs --image and --out')
+if args.action == 'settings-set' and (not args.group or not args.field or args.value is None):
+    parser.error('settings-set needs --group, --field, and --value')
+if args.file_id is not None and args.action != 'recordings-download':
+    parser.error('--file-id requires recordings-download')
+if args.action == 'recordings-download' and (args.file_id is None and not args.relative_path):
+    parser.error('recordings-download requires --file-id or --relative-path from recordings-list')
+if args.fragment is not None and (args.action != 'recordings-download' or not 0 <= args.fragment <= 65535):
+    parser.error('--fragment requires recordings-download and a value between 0 and 65535')
+if args.max_bytes is not None and (args.action != 'recordings-download' or args.transport != 'bluetooth' or not 1 <= args.max_bytes <= 512 * 1024 * 1024):
+    parser.error('--max-bytes requires Bluetooth download and 1..512MiB')
+if args.file_id is not None and not 0 <= args.file_id <= 0xffffffff:
+    parser.error('invalid --file-id')
+if args.action == 'recordings-cancel' and not args.request_id:
+    parser.error('recordings-cancel requires --request-id')
+if args.request_id:
+    try:
+        uuid.UUID(args.request_id)
+    except ValueError:
+        parser.error('invalid --request-id')
+if args.asynchronous and args.action != 'recordings-download':
+    parser.error('--async requires recordings-download')
+
+root.mkdir(parents=True, exist_ok=True, mode=0o700)
+os.umask(0o077)
+req_id = str(uuid.uuid4())
+temporary = root / (req_id + '.tmp')
+request = root / (req_id + '.request.json')
+response = root / (req_id + '.response.json')
+
+payload = {'action': args.action}
+if args.action in ('recordings-list', 'recordings-download'):
+    payload['transport'] = args.transport
+if args.usb_root:
+    payload['usb_root'] = str(Path(args.usb_root).resolve())
+if args.relative_path:
+    payload['relative_path'] = args.relative_path
+if args.request_id:
+    payload['target_id'] = args.request_id
+if args.file_id is not None:
+    payload['file_id'] = str(args.file_id)
+if args.max_bytes is not None:
+    payload['max_bytes'] = str(args.max_bytes)
+if args.fragment is not None:
+    payload['fragment'] = str(args.fragment)
+if args.duration is not None:
+    payload['duration'] = args.duration
+if args.timeout is not None:
+    payload['timeout'] = args.timeout
+if args.seconds is not None:
+    payload['seconds'] = args.seconds
+if args.out:
+    payload['out'] = str(Path(args.out).expanduser().resolve())
+if args.monitor:
+    payload['monitor'] = True
+if args.action == 'lc3-monitor':
+    payload['subaction'] = args.subaction
+if args.action == 'settings-set':
+    payload['group'] = args.group
+    payload['field'] = args.field
+    payload['value'] = args.value
+if args.action == 'wallpaper-render':
+    payload['fit'] = args.fit
+    payload['dither'] = not args.no_dither
+    payload['background'] = args.background
+    payload['saturation'] = args.saturation
+    if args.label:
+        payload['label'] = args.label
+    payload['label_position'] = args.label_position
+    payload['label_color'] = args.label_color
+    payload['label_bg'] = args.label_bg
+if args.image:
+    payload['image'] = str(Path(args.image).expanduser().resolve())
+if args.backup:
+    payload['backup'] = str(Path(args.backup).expanduser().resolve())
+
+temporary.write_text(json.dumps(payload))
+temporary.replace(request)
+if args.asynchronous:
+    print(json.dumps({'ok': True, 'accepted': True, 'request_id': req_id}))
+    raise SystemExit(0)
+
+wait_budget = (
+    22800 if args.action == 'recordings-download'
+    else 1100 if args.action == 'recordings-list'
+    else (args.seconds or 5) + 15 if args.action == 'lc3-record'
+    else (args.timeout or 90) + 10 if args.action == 'authorize'
+    else 10 if args.action in ('status', 'lc3-status', 'lc3-monitor', 'recordings-progress', 'recordings-cancel', 'wallpaper-render')
+    else 200
+)
+deadline = time.monotonic() + wait_budget
+while time.monotonic() < deadline:
+    if response.exists():
+        result = json.loads(response.read_text())
+        print(json.dumps(result, ensure_ascii=False))
+        raise SystemExit(0 if result.get('ok') else 1)
+    time.sleep(0.1)
+if request.exists():
+    request.unlink()
+print(json.dumps({'ok': False, 'error': 'timeout; app may not be running; do not blindly retry feedback'}))
+raise SystemExit(1)

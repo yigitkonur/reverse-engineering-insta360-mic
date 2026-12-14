@@ -9,6 +9,7 @@ from pathlib import Path
 COMMANDS = (
     ("inspect-firmware", "inspect a local firmware container"),
     ("decode-frame", "decode captured FE EF bytes"),
+    ("decode-spp", "decode captured FC EF FD SPP audio or control bytes"),
     ("prepare-wallpaper", "prepare local E-Ink files"),
     ("plan-setting", "compare a captured setting snapshot offline"),
 )
@@ -30,6 +31,14 @@ def build_parser() -> argparse.ArgumentParser:
                 help="include privacy-sensitive payload bytes",
             )
             command.set_defaults(handler=_decode_frame)
+        elif name == "decode-spp":
+            command.add_argument("hex", help="captured FC EF FD packet bytes as hexadecimal")
+            command.add_argument(
+                "--show-payload",
+                action="store_true",
+                help="include raw payload or audio bytes",
+            )
+            command.set_defaults(handler=_decode_spp)
         elif name == "prepare-wallpaper":
             command.add_argument("source", help="local source image")
             command.add_argument("panel", help="new packed panel output")
@@ -39,6 +48,26 @@ def build_parser() -> argparse.ArgumentParser:
                 "--dither",
                 choices=("floyd-steinberg", "none"),
                 default="floyd-steinberg",
+            )
+            command.add_argument(
+                "--background",
+                choices=("black", "white", "yellow", "red", "blue", "green"),
+                default="white",
+            )
+            command.add_argument("--saturation", type=float, default=1.0)
+            command.add_argument("--label", default=None, help="optional banner label text")
+            command.add_argument(
+                "--label-position", choices=("bottom", "top"), default="bottom"
+            )
+            command.add_argument(
+                "--label-color",
+                choices=("black", "white", "yellow", "red", "blue", "green"),
+                default="white",
+            )
+            command.add_argument(
+                "--label-bg",
+                choices=("black", "white", "yellow", "red", "blue", "green"),
+                default="black",
             )
             command.set_defaults(handler=_prepare_wallpaper)
         elif name == "plan-setting":
@@ -73,6 +102,41 @@ def _decode_frame(args: argparse.Namespace) -> int:
     return 0
 
 
+def _decode_spp(args: argparse.Namespace) -> int:
+    from .frames import (
+        decode_spp_packet,
+        parse_lc3_audio_packet,
+        parse_spp_control,
+    )
+
+    packet = decode_spp_packet(bytes.fromhex(args.hex))
+    report: dict[str, object] = {
+        "command": f"0x{packet.command:02x}",
+        "flags": f"0x{packet.flags:04x}",
+        "payload_bytes": len(packet.payload),
+    }
+    if packet.command == 0xF1:
+        audio = parse_lc3_audio_packet(packet)
+        report["lc3_audio"] = {
+            "sequence": audio.sequence,
+            "checksum": f"0x{audio.checksum:04x}",
+            "frame_count": len(audio.frames),
+            "frame_sizes": [len(frame.data) for frame in audio.frames],
+            "timestamps": [frame.timestamp for frame in audio.frames],
+        }
+    elif packet.command == 0xF3:
+        ctrl = parse_spp_control(packet)
+        report["spp_control"] = {
+            "subcommand": f"0x{ctrl.subcommand:02x}",
+            "field_type": ctrl.field_type,
+            "value": ctrl.value,
+        }
+    if args.show_payload:
+        report["payload_hex"] = packet.payload.hex(" ")
+    print(json.dumps(report, indent=2, sort_keys=True))
+    return 0
+
+
 def _prepare_wallpaper(args: argparse.Namespace) -> int:
     from .wallpaper import prepare_wallpaper
 
@@ -82,6 +146,12 @@ def _prepare_wallpaper(args: argparse.Namespace) -> int:
         Path(args.metadata),
         fit=args.fit,
         dither=args.dither,
+        background=args.background,
+        saturation=args.saturation,
+        label=args.label,
+        label_position=args.label_position,
+        label_color=args.label_color,
+        label_bg=args.label_bg,
     )
     print(json.dumps(result, indent=2, sort_keys=True))
     return 0

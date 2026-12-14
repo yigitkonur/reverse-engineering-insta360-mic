@@ -91,3 +91,36 @@ def test_prepare_cli_reports_offline_result(
     report = json.loads(capsys.readouterr().out)
     assert report["device_contacted"] is False
     assert report["executable"] is False
+
+
+def test_prepare_fits_visible_240x208_area_without_bottom_crop(tmp_path: Path) -> None:
+    # A 240x208 image with red top half and blue bottom half should preserve both halves
+    # inside rows 0..207, while rows 208..239 carry the chosen background color.
+    source = tmp_path / "bands.png"
+    img = Image.new("RGB", (240, 208), (130, 20, 20))
+    for y in range(104, 208):
+        for x in range(240):
+            img.putpixel((x, y), (0, 80, 150))
+    img.save(source)
+    panel = tmp_path / "panel.eink"
+    metadata = tmp_path / "metadata.png"
+    prepare_wallpaper(
+        source,
+        panel,
+        metadata,
+        fit="contain",
+        dither="none",
+        background="yellow",
+        label="MIC PRO",
+        label_position="bottom",
+    )
+    indices = unpack_indices(panel.read_bytes())
+    # Top row must still be red (3)
+    assert indices[10] == 3
+    # Middle-lower visible row above the banner must still be blue (5)
+    assert indices[130 * 240 + 120] == 5
+    # Metadata rows 208..239 must be yellow background (160, 160, 0)
+    meta_img = Image.open(metadata).convert("RGB")
+    assert meta_img.getpixel((120, 220)) == (160, 160, 0)
+    plan = plan_transfer(panel.read_bytes(), metadata.read_bytes())
+    assert plan["executable"] is False

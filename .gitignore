@@ -13,3 +13,6 @@ build/
 *.zip
 *.png
 local-inputs/
+macos-client/.signing/
+macos-client/build/
+macos-client/logs/
