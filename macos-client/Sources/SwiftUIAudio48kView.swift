@@ -6,10 +6,15 @@ struct SwiftUIAudio48kView: View {
     @State private var copiedBlackHoleCmd = false
     @State private var showVirtualMicGuide = false
     @State private var showStreamDiagnostics = false
+    @State private var selectedClipURL: URL?
+
+    private var activePlayerURL: URL? {
+        selectedClipURL ?? store.playingTakeURL ?? store.lc3LastSavedURL ?? store.lc3RecentTakes.first?.url
+    }
 
     var body: some View {
         ScrollView {
-            VStack(alignment: .leading, spacing: 18) {
+            VStack(alignment: .leading, spacing: 11) {
                 headerBanner
 
                 if !store.bluetoothConnected, let usb = store.usbVolumeName {
@@ -36,7 +41,7 @@ struct SwiftUIAudio48kView: View {
                         VStack(alignment: .leading, spacing: 2) {
                             Text("Microphone Is Active in \(store.activeMicClientSummary)")
                                 .font(.subheadline.weight(.semibold))
-                            Text("Pause audio in \(store.activeMicClientSummary) before starting 48 kHz HD mode, or route through a virtual audio cable below.")
+                            Text("Pause audio in \(store.activeMicClientSummary) before starting 48 kHz HD mode, or route through BlackHole below.")
                                 .font(.caption)
                                 .foregroundStyle(.secondary)
                         }
@@ -48,9 +53,17 @@ struct SwiftUIAudio48kView: View {
 
                 liveMeterCard
 
-                HStack(alignment: .top, spacing: 16) {
+                HStack(alignment: .top, spacing: 12) {
                     liveMonitorCard
                     recordAndListenCard
+                }
+
+                if let clipURL = activePlayerURL {
+                    VStack(alignment: .leading, spacing: 6) {
+                        Text("Clip Playback")
+                            .font(.subheadline.weight(.semibold))
+                        SwiftUIWaveformPlayer(store: store, url: clipURL)
+                    }
                 }
 
                 if !store.lc3RecentTakes.isEmpty {
@@ -59,16 +72,21 @@ struct SwiftUIAudio48kView: View {
 
                 virtualMicDisclosureCard
             }
-            .padding(22)
+            .padding(16)
         }
         .navigationTitle("HD Audio")
+        .onChange(of: store.lc3LastSavedURL) { _, newURL in
+            if let newURL {
+                selectedClipURL = newURL
+            }
+        }
     }
 
     private var headerBanner: some View {
         HStack(spacing: 14) {
             Image(systemName: "waveform.badge.mic")
                 .font(.system(size: 26, weight: .semibold))
-                .foregroundStyle(.blue)
+                .foregroundStyle(Color.accentColor)
                 .frame(width: 36)
 
             VStack(alignment: .leading, spacing: 3) {
@@ -90,12 +108,12 @@ struct SwiftUIAudio48kView: View {
                     .background(Color.red.opacity(0.12), in: Capsule())
             }
         }
-        .padding(14)
-        .background(Color.blue.opacity(0.07), in: RoundedRectangle(cornerRadius: 12))
+        .padding(10)
+        .background(Color.accentColor.opacity(0.07), in: RoundedRectangle(cornerRadius: 10))
     }
 
     private var liveMeterCard: some View {
-        VStack(alignment: .leading, spacing: 12) {
+        VStack(alignment: .leading, spacing: 8) {
             HStack {
                 Label(
                     store.lc3Active
@@ -104,14 +122,14 @@ struct SwiftUIAudio48kView: View {
                     systemImage: store.lc3Active ? "dot.radiowaves.left.and.right" : "waveform"
                 )
                 .font(.headline)
-                .foregroundStyle(store.lc3Active ? (store.lc3Mode == .recording ? Color.red : Color.blue) : Color.primary)
+                .foregroundStyle(store.lc3Active ? (store.lc3Mode == .recording ? Color.red : Color.accentColor) : Color.primary)
 
                 Spacer()
 
                 if store.lc3Active {
                     Text(elapsedLabel)
                         .font(.subheadline.weight(.semibold).monospacedDigit())
-                        .foregroundStyle(store.lc3Mode == .recording ? Color.red : Color.blue)
+                        .foregroundStyle(store.lc3Mode == .recording ? Color.red : Color.accentColor)
                 }
 
                 Text(store.lc3Packets > 0 ? String(format: "%.1f dB", store.lc3RMSDB) : "Idle")
@@ -140,9 +158,9 @@ struct SwiftUIAudio48kView: View {
                     context.fill(Path(roundedRect: rect, cornerRadius: barWidth / 2), with: .color(color))
                 }
             }
-            .frame(height: 58)
+            .frame(height: 36)
             .padding(.horizontal, 10)
-            .padding(.vertical, 8)
+            .padding(.vertical, 6)
             .background(Color(nsColor: .textBackgroundColor).opacity(0.55), in: RoundedRectangle(cornerRadius: 10))
             .accessibilityElement(children: .ignore)
             .accessibilityLabel(
@@ -164,24 +182,25 @@ struct SwiftUIAudio48kView: View {
                     metricCell("Frames", "\(store.lc3Frames)")
                     metricCell("Packet Errors", "\(store.lc3CrcErrors + store.lc3DecodeErrors)")
                 }
-                .padding(.top, 6)
+                .padding(.top, 4)
             }
+            .disclosureGroupStyle(WholeRowDisclosureGroupStyle())
             .font(.caption)
             .foregroundStyle(.secondary)
         }
-        .padding(16)
-        .background(Color(nsColor: .controlBackgroundColor), in: RoundedRectangle(cornerRadius: 12))
+        .padding(12)
+        .background(Color(nsColor: .controlBackgroundColor), in: RoundedRectangle(cornerRadius: 10))
         .overlay(
-            RoundedRectangle(cornerRadius: 12)
+            RoundedRectangle(cornerRadius: 10)
                 .strokeBorder(Color(nsColor: .separatorColor).opacity(0.5), lineWidth: 1)
         )
     }
 
     private var liveMonitorCard: some View {
-        VStack(alignment: .leading, spacing: 12) {
+        VStack(alignment: .leading, spacing: 9) {
             Label("HD Live Monitor", systemImage: "headphones")
                 .font(.headline)
-            Text("Hear your live 48 kHz voice in headphones or route to a virtual audio input. You can switch output devices anytime without stopping.")
+            Text("Hear your live 48 kHz voice in headphones or route to a virtual audio input. Switch outputs anytime without stopping.")
                 .font(.caption)
                 .foregroundStyle(.secondary)
 
@@ -189,14 +208,18 @@ struct SwiftUIAudio48kView: View {
                 Text("Playback Output")
                     .font(.caption.weight(.medium))
                     .foregroundStyle(.secondary)
-                FullWidthAudioMenuPicker(
-                    label: "Playback Output",
-                    selectedID: store.lc3MonitorOutputUID,
-                    options: [AudioMenuOption(id: "", title: "System Default Output")]
-                        + store.outputDevices.map { AudioMenuOption(id: $0.uid, title: $0.name) }
-                ) { uid in
-                    store.selectMonitorOutput(uid: uid)
+                Picker("Playback Output", selection: Binding(
+                    get: { store.lc3MonitorOutputUID },
+                    set: { uid in store.selectMonitorOutput(uid: uid) }
+                )) {
+                    Text("System Default Output").tag("")
+                    ForEach(store.outputDevices) { dev in
+                        Text(dev.name).tag(dev.uid)
+                    }
                 }
+                .labelsHidden()
+                .pickerStyle(.menu)
+                .frame(maxWidth: .infinity, alignment: .leading)
             }
 
             Spacer(minLength: 4)
@@ -212,7 +235,7 @@ struct SwiftUIAudio48kView: View {
                 .tint(.red)
             } else {
                 Button {
-                    store.startLC3Monitor()
+                    store.startLC3Monitor(from: .studio)
                 } label: {
                     Label("Start Live Monitor", systemImage: "play.fill")
                         .frame(maxWidth: .infinity)
@@ -221,20 +244,20 @@ struct SwiftUIAudio48kView: View {
                 .disabled(store.lc3Active || !store.liblc3Available || !store.sppPort12Available)
             }
         }
-        .padding(16)
+        .padding(12)
         .frame(maxWidth: .infinity, alignment: .topLeading)
-        .background(Color(nsColor: .controlBackgroundColor), in: RoundedRectangle(cornerRadius: 12))
+        .background(Color(nsColor: .controlBackgroundColor), in: RoundedRectangle(cornerRadius: 10))
         .overlay(
-            RoundedRectangle(cornerRadius: 12)
+            RoundedRectangle(cornerRadius: 10)
                 .strokeBorder(Color(nsColor: .separatorColor).opacity(0.5), lineWidth: 1)
         )
     }
 
     private var recordAndListenCard: some View {
-        VStack(alignment: .leading, spacing: 12) {
+        VStack(alignment: .leading, spacing: 9) {
             Label("Quick 48 kHz Recorder", systemImage: "record.circle")
                 .font(.headline)
-            Text("Capture a clean 48 kHz WAV clip directly on your Mac and play it back to check voice tone and room acoustics.")
+            Text("Capture a clean 48 kHz WAV clip directly on your Mac to audition voice tone and room acoustics.")
                 .font(.caption)
                 .foregroundStyle(.secondary)
 
@@ -253,9 +276,13 @@ struct SwiftUIAudio48kView: View {
                 .disabled(store.lc3Active)
             }
 
-            Toggle("Listen in headphones while recording", isOn: $store.lc3MonitorWhileRecording)
-                .font(.caption)
-                .disabled(store.lc3Active)
+            VStack(alignment: .leading, spacing: 6) {
+                Toggle("Auto-play finished clip", isOn: $store.autoPlayTestClip)
+                    .font(.caption)
+                Toggle("Listen in headphones while recording", isOn: $store.lc3MonitorWhileRecording)
+                    .font(.caption)
+                    .disabled(store.lc3Active)
+            }
 
             if store.lc3Active && store.lc3Mode == .recording {
                 Button(role: .destructive) {
@@ -268,7 +295,7 @@ struct SwiftUIAudio48kView: View {
                 .tint(.red)
             } else {
                 Button {
-                    store.startLC3Recording()
+                    store.startLC3Recording(from: .studio)
                 } label: {
                     Label(
                         store.lc3RecordDurationSeconds > 0
@@ -278,43 +305,21 @@ struct SwiftUIAudio48kView: View {
                     )
                     .frame(maxWidth: .infinity)
                 }
-                .buttonStyle(.bordered)
+                .buttonStyle(.borderedProminent)
                 .disabled(store.lc3Active || !store.liblc3Available || !store.sppPort12Available)
             }
-
-            if let lastURL = store.lc3LastSavedURL {
-                HStack(spacing: 8) {
-                    let isPlayingThis = store.playingTakeURL == lastURL
-                    Button {
-                        store.wavPlayer.toggle(url: lastURL)
-                    } label: {
-                        Label(isPlayingThis ? "Stop Playback" : "Play Latest Clip", systemImage: isPlayingThis ? "stop.circle.fill" : "play.circle.fill")
-                            .frame(maxWidth: .infinity)
-                    }
-                    .controlSize(.small)
-
-                    Button {
-                        store.revealInFinder(lastURL)
-                    } label: {
-                        Image(systemName: "folder")
-                    }
-                    .controlSize(.small)
-                    .help("Show in Finder")
-                    .accessibilityLabel("Show latest clip in Finder")
-                }
-            }
         }
-        .padding(16)
+        .padding(12)
         .frame(maxWidth: .infinity, alignment: .topLeading)
-        .background(Color(nsColor: .controlBackgroundColor), in: RoundedRectangle(cornerRadius: 12))
+        .background(Color(nsColor: .controlBackgroundColor), in: RoundedRectangle(cornerRadius: 10))
         .overlay(
-            RoundedRectangle(cornerRadius: 12)
+            RoundedRectangle(cornerRadius: 10)
                 .strokeBorder(Color(nsColor: .separatorColor).opacity(0.5), lineWidth: 1)
         )
     }
 
     private var recentTakesCard: some View {
-        VStack(alignment: .leading, spacing: 10) {
+        VStack(alignment: .leading, spacing: 8) {
             HStack {
                 Label("Saved 48 kHz Clips", systemImage: "waveform.path")
                     .font(.headline)
@@ -324,31 +329,38 @@ struct SwiftUIAudio48kView: View {
                 } label: {
                     Image(systemName: "arrow.clockwise")
                 }
+                .buttonStyle(.borderless)
                 .help("Refresh clips")
                 .accessibilityLabel("Refresh saved 48 kHz clips")
             }
 
             ForEach(store.lc3RecentTakes.prefix(5)) { take in
+                let isSelected = activePlayerURL == take.url
+                let isPlaying = store.playingTakeURL == take.url && store.isAudioPlaying
                 HStack(spacing: 10) {
-                    let isPlaying = store.playingTakeURL == take.url
                     Button {
+                        selectedClipURL = take.url
                         store.wavPlayer.toggle(url: take.url)
                     } label: {
-                        Image(systemName: isPlaying ? "stop.circle.fill" : "play.circle.fill")
+                        Image(systemName: isPlaying ? "pause.circle.fill" : "play.circle.fill")
                             .font(.title3)
                             .foregroundStyle(isPlaying ? Color.red : Color.accentColor)
                     }
                     .buttonStyle(.plain)
-                    .help(isPlaying ? "Stop playback" : "Play clip")
-                    .accessibilityLabel(isPlaying ? "Stop playback" : "Play \(take.name)")
+                    .help(isPlaying ? "Pause clip" : "Play clip")
+                    .accessibilityLabel(isPlaying ? "Pause \(take.name)" : "Play \(take.name)")
 
                     VStack(alignment: .leading, spacing: 1) {
                         Text(take.name)
-                            .font(.caption.monospaced())
+                            .font(.caption.monospaced().weight(isSelected ? .semibold : .regular))
                             .lineLimit(1)
                         Text(MicStyle.bytes(take.sizeBytes))
                             .font(.caption2.monospacedDigit())
                             .foregroundStyle(.secondary)
+                    }
+                    .contentShape(Rectangle())
+                    .onTapGesture {
+                        selectedClipURL = take.url
                     }
 
                     Spacer()
@@ -358,7 +370,9 @@ struct SwiftUIAudio48kView: View {
                     }
                     .controlSize(.small)
                 }
-                .padding(.vertical, 3)
+                .padding(.horizontal, 8)
+                .padding(.vertical, 5)
+                .background(isSelected ? Color.accentColor.opacity(0.08) : Color.clear, in: RoundedRectangle(cornerRadius: 7))
             }
         }
         .padding(16)
@@ -406,10 +420,11 @@ struct SwiftUIAudio48kView: View {
                     }
                 }
             }
-            .padding(.top, 8)
+            .padding(.top, 4)
         }
+        .disclosureGroupStyle(WholeRowDisclosureGroupStyle())
         .font(.subheadline.weight(.medium))
-        .padding(14)
+        .padding(12)
         .background(Color(nsColor: .controlBackgroundColor), in: RoundedRectangle(cornerRadius: 12))
         .overlay(
             RoundedRectangle(cornerRadius: 12)

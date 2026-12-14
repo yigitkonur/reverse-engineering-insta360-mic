@@ -5,503 +5,617 @@ struct SwiftUIEInkStudioView: View {
     @Bindable var store: MicProStore
     @State private var isDropTargeted = false
     @State private var showUploadConfirm = false
-    @State private var showWorkerConfig = false
+    @State private var showingOnDeviceComparison = false
+    @State private var badgeSubMode = 0 // 0 = Badge, 1 = QR
+
+    private var displayedPreviewImage: NSImage? {
+        if showingOnDeviceComparison, let live = store.deviceVerifiedWallpaper {
+            return live
+        }
+        return store.renderedPreview ?? store.deviceVerifiedWallpaper
+    }
 
     var body: some View {
         HStack(spacing: 0) {
-            previewStage
-                .frame(width: 308)
-            Divider()
-            VStack(spacing: 0) {
-                modePickerBar
+            canvasStage
+                .safeAreaInset(edge: .bottom, spacing: 0) {
+                    creationDock
+                }
+                .frame(minWidth: 460, maxWidth: .infinity, maxHeight: .infinity)
+
+            if store.einkInspectorVisible {
                 Divider()
-                inspectorContent
+                SwiftUIEInkInspectorView(store: store)
+                    .frame(width: 268)
+                    .transition(.move(edge: .trailing).combined(with: .opacity))
             }
-            .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
+        .animation(.snappy(duration: 0.2), value: store.einkInspectorVisible)
         .navigationTitle("E-Ink Studio")
-        .alert("Upload Wallpaper to Mic Pro?", isPresented: $showUploadConfirm) {
-            Button("Backup First & Upload", role: .destructive) {
-                store.uploadRenderedWallpaper()
-            }
-            Button("Cancel", role: .cancel) {}
-        } message: {
-            Text("The app will first read and SHA-256 verify a full backup of your current E-Ink screen, then upload this 240×208 6-color panel over Port 10. Once BEGIN is sent, CANCEL is not a rollback—you can restore any backup anytime.")
-        }
-    }
-
-    private var modePickerBar: some View {
-        HStack {
-            Picker("Creation Mode", selection: $store.einkCreatorMode) {
-                ForEach(EInkCreatorMode.allCases) { mode in
-                    Text(mode.title).tag(mode)
-                }
-            }
-            .labelsHidden()
-            .pickerStyle(.segmented)
-        }
-        .padding(.horizontal, 16)
-        .padding(.vertical, 10)
-        .background(.bar)
-    }
-
-    private var previewStage: some View {
-        ScrollView {
-            VStack(spacing: 16) {
-                VStack(spacing: 12) {
-                    MicHardwareSilhouetteView(
-                        preview: store.renderedPreview ?? store.deviceVerifiedWallpaper,
-                        connected: store.bluetoothConnected,
-                        recording: store.internalRecording,
-                        size: 196
-                    )
-
-                    Text(store.sourceImageName)
-                        .font(.subheadline.weight(.medium))
-                        .lineLimit(1)
-                        .truncationMode(.middle)
-
-                    Text(
-                        store.renderedByteCount > 0
-                            ? "Valid 240×208 6-Color E-Ink · \(MicStyle.bytes(store.renderedByteCount))"
-                            : "Drag & drop any PNG or JPEG here"
-                    )
-                    .font(.caption.monospacedDigit())
-                    .foregroundStyle(.secondary)
-                }
-                .padding(18)
-                .frame(maxWidth: .infinity)
-                .background(
-                    isDropTargeted ? Color.accentColor.opacity(0.14) : Color(nsColor: .controlBackgroundColor),
-                    in: RoundedRectangle(cornerRadius: 16)
-                )
-                .overlay(
-                    RoundedRectangle(cornerRadius: 16)
-                        .strokeBorder(
-                            isDropTargeted ? Color.accentColor : Color(nsColor: .separatorColor).opacity(0.55),
-                            style: StrokeStyle(lineWidth: isDropTargeted ? 2 : 1, dash: isDropTargeted ? [6] : [])
-                        )
-                )
-                .dropDestination(for: URL.self) { urls, _ in
-                    guard let url = urls.first else { return false }
-                    store.importToLibrary(url: url)
-                    return true
-                } isTargeted: { targeted in
-                    isDropTargeted = targeted
-                }
-
-                VStack(spacing: 8) {
-                    HStack(spacing: 8) {
-                        Button {
-                            store.chooseImagePanel()
-                        } label: {
-                            Label("Open Image…", systemImage: "photo")
-                                .frame(maxWidth: .infinity)
-                        }
-
-                        Button {
-                            store.createBlankSourceCanvas()
-                        } label: {
-                            Label("Solid Canvas", systemImage: "textformat")
-                                .frame(maxWidth: .infinity)
-                        }
-                    }
-
-                    Button {
-                        showUploadConfirm = true
-                    } label: {
-                        Label("Backup & Upload to Mic Pro", systemImage: "arrow.up.circle.fill")
-                            .frame(maxWidth: .infinity)
-                    }
-                    .buttonStyle(.borderedProminent)
-                    .disabled(store.busy || !store.primaryControlAvailable || store.renderedPNGData == nil)
-
-                    HStack(spacing: 8) {
+            .toolbar {
+                ToolbarItemGroup(placement: .primaryAction) {
+                    Menu {
                         Button {
                             store.backupCurrentWallpaper()
                         } label: {
-                            Label("Sync / Backup", systemImage: "arrow.down.circle")
-                                .frame(maxWidth: .infinity)
+                            Label("Sync Display from Mic Pro", systemImage: "arrow.down.circle")
                         }
                         .disabled(store.busy || !store.primaryControlAvailable)
 
                         Button {
                             store.exportRenderedPNG()
                         } label: {
-                            Label("Export PNG…", systemImage: "square.and.arrow.up")
-                                .frame(maxWidth: .infinity)
+                            Label("Export 6-Color PNG…", systemImage: "square.and.arrow.up")
                         }
                         .disabled(store.renderedPNGData == nil)
+                    } label: {
+                        Label("More", systemImage: "ellipsis.circle")
                     }
+                    .help("Sync current display or export PNG")
+
+                    Button {
+                        showUploadConfirm = true
+                    } label: {
+                        Label("Upload to Mic Pro", systemImage: "arrow.up.circle.fill")
+                    }
+                    .buttonStyle(.borderedProminent)
+                    .help("Back up current display and upload this artwork to Mic Pro")
+                    .disabled(store.busy || !store.primaryControlAvailable || store.renderedPNGData == nil)
+
+                    Button {
+                        store.einkInspectorVisible.toggle()
+                    } label: {
+                        Label("Toggle Inspector", systemImage: "sidebar.trailing")
+                    }
+                    .help(store.einkInspectorVisible ? "Hide Display Inspector" : "Show Display Inspector")
                 }
+            }
+            .alert("Upload Artwork to Mic Pro?", isPresented: $showUploadConfirm) {
+                Button("Backup & Upload", role: .destructive) {
+                    store.uploadRenderedWallpaper()
+                }
+                Button("Cancel", role: .cancel) {}
+            } message: {
+                Text("Mic Pro Studio will first back up your current on-device display, then write this 240×208 6-color image over Bluetooth. You can restore any backup anytime from the Inspector.")
+            }
+    }
+
+    // MARK: - Serene Single-Canvas Stage (Apple Image Playground / Photos HIG)
+
+    private var canvasStage: some View {
+        VStack(spacing: 14) {
+            Spacer(minLength: 10)
+
+            ZStack {
+                Circle()
+                    .fill(isDropTargeted ? Color.accentColor.opacity(0.12) : Color.clear)
+                    .frame(width: 268, height: 268)
+                    .overlay(
+                        Circle()
+                            .strokeBorder(
+                                isDropTargeted ? Color.accentColor : Color.clear,
+                                style: StrokeStyle(lineWidth: 2, dash: [7, 5])
+                            )
+                    )
+
+                MicHardwareSilhouetteView(
+                    preview: displayedPreviewImage,
+                    connected: store.bluetoothConnected,
+                    recording: store.internalRecording,
+                    size: 228
+                )
+
+                if store.aiGenerating || store.einkAutoSyncing {
+                    VStack(spacing: 8) {
+                        ProgressView()
+                            .controlSize(.regular)
+                        Text(store.aiGenerating ? "Generating…" : "Syncing…")
+                            .font(.caption.weight(.medium))
+                    }
+                    .padding(.horizontal, 14)
+                    .padding(.vertical, 10)
+                    .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 12))
+                }
+            }
+            .dropDestination(for: URL.self) { urls, _ in
+                guard let url = urls.first else { return false }
+                showingOnDeviceComparison = false
+                store.importToLibrary(url: url)
+                return true
+            } isTargeted: { targeted in
+                isDropTargeted = targeted
+            }
+
+            if store.deviceVerifiedWallpaper != nil {
+                Picker("Preview Source", selection: $showingOnDeviceComparison) {
+                    Text("Draft").tag(false)
+                    Text("On Device").tag(true)
+                }
+                .labelsHidden()
+                .pickerStyle(.segmented)
+                .controlSize(.small)
+                .frame(width: 176)
+            }
+
+            VStack(spacing: 3) {
+                Text(showingOnDeviceComparison ? "Currently on Mic Pro" : store.sourceImageName)
+                    .font(.subheadline.weight(.medium))
+                    .lineLimit(1)
+                    .truncationMode(.middle)
 
                 if let err = store.einkRenderError {
                     Label(err, systemImage: "exclamationmark.triangle.fill")
                         .font(.caption)
                         .foregroundStyle(.red)
                 } else {
-                    Text(store.einkStatusMessage)
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                        .multilineTextAlignment(.center)
-                }
-
-                if let deviceImg = store.deviceVerifiedWallpaper {
-                    VStack(spacing: 6) {
-                        HStack(spacing: 6) {
-                            Text("On-Device E-Ink Screen")
-                                .font(.caption.weight(.medium))
-                                .foregroundStyle(.secondary)
-                            if store.einkAutoSyncing {
-                                ProgressView().controlSize(.mini)
-                            }
-                        }
-                        MicHardwareSilhouetteView(
-                            preview: deviceImg,
-                            connected: store.bluetoothConnected,
-                            recording: false,
-                            size: 86
-                        )
-                    }
-                    .padding(10)
-                    .frame(maxWidth: .infinity)
-                    .background(Color(nsColor: .controlBackgroundColor), in: RoundedRectangle(cornerRadius: 12))
+                    Text(
+                        store.renderedByteCount > 0 && !showingOnDeviceComparison
+                            ? "240×208 · 6-Color E-Ink · \(MicStyle.bytes(store.renderedByteCount)) · Drop any image here"
+                            : store.einkStatusMessage
+                    )
+                    .font(.caption.monospacedDigit())
+                    .foregroundStyle(.secondary)
+                    .lineLimit(1)
                 }
             }
-            .padding(18)
+            .padding(.horizontal, 24)
+
+            Spacer(minLength: 10)
         }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .background(Color(nsColor: .windowBackgroundColor))
     }
 
-    @ViewBuilder
-    private var inspectorContent: some View {
-        switch store.einkCreatorMode {
-        case .photo:
-            photoInspectorForm
-        case .templates:
-            templatesAndQRForm
-        case .aiGenerate:
-            aiGeneratorForm
-        case .library:
-            libraryView
-        }
-    }
+    // MARK: - Bottom Creation Dock (Image Playground Prompt Bar + Mode Switcher)
 
-    private var photoInspectorForm: some View {
-        Form {
-            Section("Image & 6-Color Palette") {
-                Picker("Scale Fit", selection: $store.einkFit) {
-                    Text("Contain").tag(WallpaperRenderOptions.Fit.contain)
-                    Text("Cover").tag(WallpaperRenderOptions.Fit.cover)
+    private var creationDock: some View {
+        VStack(spacing: 10) {
+            HStack(spacing: 8) {
+                Picker("Create Mode", selection: $store.einkCreatorMode) {
+                    ForEach(EInkCreatorMode.allCases) { mode in
+                        Text(mode.title).tag(mode)
+                    }
                 }
+                .labelsHidden()
                 .pickerStyle(.segmented)
-                .onChange(of: store.einkFit) { _, _ in store.rerenderWallpaper() }
+                .controlSize(.small)
+                .frame(minWidth: 220, maxWidth: 300)
 
-                LabeledContent("Background Pigment") {
-                    paletteSwatchRow(selection: $store.einkBackgroundIndex, rerenderBlank: true)
-                }
+                Spacer(minLength: 4)
 
-                Toggle("Floyd-Steinberg Photo Dithering", isOn: $store.einkDither)
-                    .onChange(of: store.einkDither) { _, _ in store.rerenderWallpaper() }
-
-                LabeledContent("Color Saturation") {
-                    HStack {
-                        Slider(value: $store.einkSaturation, in: 0.0...2.0, step: 0.05)
-                            .onChange(of: store.einkSaturation) { _, _ in store.rerenderWallpaper() }
-                        Text(String(format: "%.2fx", store.einkSaturation))
-                            .font(.caption.monospacedDigit())
-                            .frame(width: 42, alignment: .trailing)
+                if store.einkCreatorMode == .aiGenerate {
+                    Picker("Style", selection: $store.aiStyle) {
+                        ForEach(EInkAIStyle.allCases) { style in
+                            Text(style.label).tag(style)
+                        }
                     }
-                }
+                    .labelsHidden()
+                    .pickerStyle(.menu)
+                    .controlSize(.small)
+                    .fixedSize()
+                    .help("Visual style for AI E-Ink artwork")
 
-                if store.einkFit == .cover {
-                    LabeledContent("Horizontal Pan") {
-                        Slider(value: $store.einkOffsetX, in: -1.0...1.0)
-                            .onChange(of: store.einkOffsetX) { _, _ in store.rerenderWallpaper() }
+                    Picker("Model", selection: $store.aiModel) {
+                        ForEach(EInkAIModel.allCases) { model in
+                            Text(model.label).tag(model)
+                        }
                     }
-                    LabeledContent("Vertical Pan") {
-                        Slider(value: $store.einkOffsetY, in: -1.0...1.0)
-                            .onChange(of: store.einkOffsetY) { _, _ in store.rerenderWallpaper() }
-                    }
+                    .labelsHidden()
+                    .pickerStyle(.menu)
+                    .controlSize(.small)
+                    .fixedSize()
+                    .help("Image generation model")
                 }
             }
 
-            Section("Text Label") {
-                TextField("Banner Text", text: $store.einkBannerText, prompt: Text("e.g. ON AIR"))
-                    .onChange(of: store.einkBannerText) { _, _ in store.rerenderWallpaper() }
-
-                Picker("Banner Position", selection: $store.einkBannerPosition) {
-                    Text("Bottom").tag(WallpaperRenderOptions.LabelPosition.bottom)
-                    Text("Top").tag(WallpaperRenderOptions.LabelPosition.top)
-                }
-                .pickerStyle(.segmented)
-                .onChange(of: store.einkBannerPosition) { _, _ in store.rerenderWallpaper() }
-
-                LabeledContent("Text Pigment") {
-                    paletteSwatchRow(selection: $store.einkBannerTextColorIndex)
-                }
-
-                LabeledContent("Banner Background") {
-                    paletteSwatchRow(selection: $store.einkBannerBgColorIndex)
-                }
+            switch store.einkCreatorMode {
+            case .aiGenerate:
+                aiPromptBar
+            case .photo:
+                photoQuickBar
+            case .templates:
+                badgeAndQRBar
+            case .library:
+                savedLibraryStrip
             }
-
-            verifiedBackupsSection
         }
-        .formStyle(.grouped)
+        .padding(.horizontal, 18)
+        .padding(.vertical, 12)
+        .background(.bar)
+        .overlay(alignment: .top) {
+            Divider()
+        }
     }
 
-    private var templatesAndQRForm: some View {
-        Form {
-            Section("Status Badges") {
-                LazyVGrid(columns: [GridItem(.adaptive(minimum: 118), spacing: 8)], spacing: 8) {
-                    ForEach(WallpaperTemplates.presets) { preset in
-                        Button {
-                            store.applyBadgePreset(preset)
-                        } label: {
-                            HStack(spacing: 6) {
-                                Circle()
-                                    .fill(EInkPaletteColor.all[preset.bgIndex].swiftUIColor)
-                                    .frame(width: 12, height: 12)
-                                Text(preset.title)
-                                    .font(.caption.weight(.semibold))
-                                    .lineLimit(1)
-                            }
-                            .frame(maxWidth: .infinity)
-                            .padding(.vertical, 6)
-                        }
-                        .buttonStyle(.bordered)
+    private var aiPromptBar: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            HStack(alignment: .bottom, spacing: 8) {
+                TextField(
+                    "Describe an image for your E-Ink display…",
+                    text: $store.aiPrompt,
+                    axis: .vertical
+                )
+                .textFieldStyle(.plain)
+                .lineLimit(1...3)
+                .padding(.horizontal, 10)
+                .padding(.vertical, 7)
+                .background(Color(nsColor: .textBackgroundColor), in: RoundedRectangle(cornerRadius: 8))
+                .overlay(
+                    RoundedRectangle(cornerRadius: 8)
+                        .strokeBorder(Color(nsColor: .separatorColor), lineWidth: 1)
+                )
+                .onSubmit {
+                    if !store.aiGenerating && store.aiRateLimitCountdown == 0 && !store.aiPrompt.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                        showingOnDeviceComparison = false
+                        store.generateAIWallpaper()
                     }
-                }
-                .padding(.vertical, 4)
-
-                TextField("Headline", text: $store.badgeHeadline, prompt: Text("ON AIR"))
-                TextField("Subline", text: $store.badgeSubline, prompt: Text("LIVE MIC"))
-
-                LabeledContent("Background") {
-                    badgeSwatchRow(selection: $store.badgeBgIndex)
-                }
-                LabeledContent("Text Color") {
-                    badgeSwatchRow(selection: $store.badgeTextIndex)
-                }
-                LabeledContent("Accent Bar") {
-                    badgeSwatchRow(selection: $store.badgeAccentIndex)
                 }
 
                 Button {
-                    store.renderCustomBadge()
+                    showingOnDeviceComparison = false
+                    store.generateAIWallpaper()
                 } label: {
-                    Label("Apply Status Badge to Preview", systemImage: "wand.and.stars")
+                    if store.aiGenerating {
+                        HStack(spacing: 5) {
+                            ProgressView().controlSize(.mini)
+                            Text("Generating")
+                        }
+                    } else if store.aiRateLimitCountdown > 0 {
+                        Label("\(store.aiRateLimitCountdown)s", systemImage: "clock")
+                            .monospacedDigit()
+                    } else {
+                        Label("Generate", systemImage: "sparkles")
+                    }
                 }
                 .buttonStyle(.borderedProminent)
+                .keyboardShortcut(.return, modifiers: .command)
+                .disabled(
+                    store.aiGenerating
+                        || store.aiRateLimitCountdown > 0
+                        || store.aiPrompt.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+                )
             }
 
-            Section("QR Code") {
-                TextField("URL or Text", text: $store.qrPayload, prompt: Text("https://..."))
-                TextField("Caption (optional)", text: $store.qrCaption, prompt: Text("@handle or SCAN ME"))
-
-                HStack {
-                    Button {
-                        store.renderQRWallpaper()
-                    } label: {
-                        Label("Render QR Code to Preview", systemImage: "qrcode")
-                    }
-                    .buttonStyle(.borderedProminent)
-
-                    Text("Rendered in pure Black on White for fast camera scan.")
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                }
-            }
-
-            verifiedBackupsSection
-        }
-        .formStyle(.grouped)
-    }
-
-    private var aiGeneratorForm: some View {
-        Form {
-            Section("AI Artwork") {
-                TextField("Describe your E-Ink art", text: $store.aiPrompt, prompt: Text("e.g. minimalist cyberpunk cat with headphones"))
-
-                HStack(spacing: 6) {
-                    ForEach(["Cyberpunk cat", "Retro mic badge", "Lightning bolt", "Coffee & waves"], id: \.self) { idea in
-                        Button(idea) {
-                            store.aiPrompt = idea
-                        }
-                        .buttonStyle(.bordered)
-                        .controlSize(.mini)
-                    }
-                }
-
-                Picker("Visual Style", selection: $store.aiStyle) {
-                    ForEach(EInkAIStyle.allCases) { style in
-                        Text(style.label).tag(style)
-                    }
-                }
-                .pickerStyle(.segmented)
-
-                Picker("Image Model", selection: $store.aiModel) {
-                    ForEach(EInkAIModel.allCases) { model in
-                        Text(model.label).tag(model)
-                    }
-                }
-
-                Toggle("Transparent RGBA background (clean over chosen pigment)", isOn: $store.aiTransparentBg)
-
-                HStack(spacing: 10) {
-                    Button {
-                        store.generateAIWallpaper()
-                    } label: {
-                        if store.aiGenerating {
-                            Label("Generating (~10s)…", systemImage: "sparkles")
-                        } else if store.aiRateLimitCountdown > 0 {
-                            Label("Rate limit · wait \(store.aiRateLimitCountdown)s", systemImage: "clock")
-                        } else {
-                            Label("Generate 6-Color E-Ink Art", systemImage: "sparkles")
+            HStack(spacing: 6) {
+                Text("Ideas:")
+                    .font(.caption2)
+                    .foregroundStyle(.secondary)
+                ScrollView(.horizontal, showsIndicators: false) {
+                    HStack(spacing: 6) {
+                        ForEach(["Cyberpunk cat", "Retro studio mic", "Minimal lightning", "Coffee & soundwave"], id: \.self) { idea in
+                            Button(idea) {
+                                store.aiPrompt = idea
+                            }
+                            .buttonStyle(.bordered)
+                            .controlSize(.mini)
                         }
                     }
-                    .buttonStyle(.borderedProminent)
-                    .disabled(store.aiGenerating || store.aiRateLimitCountdown > 0 || store.aiPrompt.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
-
-                    if store.aiGenerating {
-                        ProgressView()
-                            .controlSize(.small)
-                    }
                 }
-
                 if let aiErr = store.aiError {
                     Label(aiErr, systemImage: "exclamationmark.triangle.fill")
-                        .font(.caption)
-                        .foregroundStyle(.red)
+                        .font(.caption2)
+                        .foregroundStyle(.orange)
+                        .lineLimit(1)
                 }
             }
-
-            Section {
-                DisclosureGroup("Custom Proxy Endpoint", isExpanded: $showWorkerConfig) {
-                    TextField("Endpoint URL", text: $store.aiWorkerURL, prompt: Text("https://micpro-eink-ai.<account>.workers.dev"))
-                        .onSubmit { store.saveAIWorkerURL() }
-                        .onChange(of: store.aiWorkerURL) { _, _ in store.saveAIWorkerURL() }
-
-                    Text("Credentials stay inside your Cloudflare Worker secret — never inside the Mac app. Limited to 1 generation per minute per IP.")
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                }
-            }
-
-            verifiedBackupsSection
         }
-        .formStyle(.grouped)
     }
 
-    private var libraryView: some View {
-        ScrollView {
-            VStack(alignment: .leading, spacing: 14) {
-                HStack {
-                    Text("Saved & Built-in Wallpapers (\(store.libraryAssets.count))")
-                        .font(.headline)
-                    Spacer()
-                    Button {
-                        store.chooseImagePanel()
-                    } label: {
-                        Label("Import Image…", systemImage: "plus")
+    private var photoQuickBar: some View {
+        HStack(spacing: 10) {
+            Button {
+                showingOnDeviceComparison = false
+                store.chooseImagePanel()
+            } label: {
+                Label("Choose Photo…", systemImage: "photo")
+            }
+            .buttonStyle(.borderedProminent)
+
+            Button {
+                showingOnDeviceComparison = false
+                store.createBlankSourceCanvas()
+            } label: {
+                Label("Solid Color", systemImage: "paintpalette")
+            }
+            .buttonStyle(.bordered)
+
+            Divider().frame(height: 18)
+
+            Picker("Fit", selection: $store.einkFit) {
+                Text("Contain").tag(WallpaperRenderOptions.Fit.contain)
+                Text("Cover").tag(WallpaperRenderOptions.Fit.cover)
+            }
+            .labelsHidden()
+            .pickerStyle(.segmented)
+            .controlSize(.small)
+            .frame(width: 148)
+            .onChange(of: store.einkFit) { _, _ in
+                showingOnDeviceComparison = false
+                store.rerenderWallpaper()
+            }
+
+            Spacer()
+
+            Text("Drop any PNG or JPEG onto the circular preview")
+                .font(.caption)
+                .foregroundStyle(.secondary)
+        }
+    }
+
+    private var badgeAndQRBar: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            HStack(spacing: 8) {
+                Picker("Template", selection: $badgeSubMode) {
+                    Text("Status Badge").tag(0)
+                    Text("QR Code").tag(1)
+                }
+                .labelsHidden()
+                .pickerStyle(.segmented)
+                .controlSize(.small)
+                .frame(width: 186)
+
+                if badgeSubMode == 0 {
+                    ScrollView(.horizontal, showsIndicators: false) {
+                        HStack(spacing: 6) {
+                            ForEach(WallpaperTemplates.presets) { preset in
+                                Button {
+                                    showingOnDeviceComparison = false
+                                    store.applyBadgePreset(preset)
+                                } label: {
+                                    HStack(spacing: 5) {
+                                        Circle()
+                                            .fill(EInkPaletteColor.all[preset.bgIndex].swiftUIColor)
+                                            .frame(width: 9, height: 9)
+                                        Text(preset.title)
+                                    }
+                                }
+                                .buttonStyle(.bordered)
+                                .controlSize(.small)
+                            }
+                        }
                     }
+                } else {
+                    Text("Pure Black on White for instant camera scan")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                    Spacer()
+                }
+            }
+
+            if badgeSubMode == 0 {
+                HStack(spacing: 8) {
+                    TextField("Headline", text: $store.badgeHeadline, prompt: Text("ON AIR"))
+                        .textFieldStyle(.roundedBorder)
+                        .frame(maxWidth: 160)
+                    TextField("Subline", text: $store.badgeSubline, prompt: Text("LIVE MIC"))
+                        .textFieldStyle(.roundedBorder)
+                        .frame(maxWidth: 160)
+                    badgeSwatchRow(selection: $store.badgeBgIndex)
+                    Spacer()
+                    Button("Apply Badge") {
+                        showingOnDeviceComparison = false
+                        store.renderCustomBadge()
+                    }
+                    .buttonStyle(.borderedProminent)
                     .controlSize(.small)
                 }
-
-                if store.libraryAssets.isEmpty {
-                    VStack(spacing: 8) {
-                        Image(systemName: "photo.on.rectangle.angled")
-                            .font(.largeTitle)
-                            .foregroundStyle(.tertiary)
-                        Text("Your wallpaper library is empty.")
-                            .font(.subheadline.weight(.medium))
-                        Text("Import any PNG/JPEG (or drop it on the mic preview) and it will be saved here for instant reuse.")
-                            .font(.caption)
-                            .foregroundStyle(.secondary)
-                            .multilineTextAlignment(.center)
+            } else {
+                HStack(spacing: 8) {
+                    TextField("URL or Text", text: $store.qrPayload, prompt: Text("https://..."))
+                        .textFieldStyle(.roundedBorder)
+                    TextField("Caption", text: $store.qrCaption, prompt: Text("SCAN ME"))
+                        .textFieldStyle(.roundedBorder)
+                        .frame(maxWidth: 150)
+                    Button("Render QR") {
+                        showingOnDeviceComparison = false
+                        store.renderQRWallpaper()
                     }
-                    .frame(maxWidth: .infinity)
-                    .padding(32)
-                } else {
-                    LazyVGrid(columns: [GridItem(.adaptive(minimum: 112), spacing: 12)], spacing: 12) {
+                    .buttonStyle(.borderedProminent)
+                    .controlSize(.small)
+                }
+            }
+        }
+    }
+
+    private var savedLibraryStrip: some View {
+        HStack(spacing: 10) {
+            Button {
+                showingOnDeviceComparison = false
+                store.chooseImagePanel()
+            } label: {
+                VStack(spacing: 4) {
+                    Image(systemName: "plus")
+                        .font(.headline)
+                    Text("Import")
+                        .font(.caption2)
+                }
+                .frame(width: 56, height: 56)
+                .background(.quaternary.opacity(0.6), in: RoundedRectangle(cornerRadius: 10))
+            }
+            .buttonStyle(.plain)
+
+            if store.libraryAssets.isEmpty {
+                Text("No saved images yet. Import a PNG/JPEG or drop one onto the canvas.")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                Spacer()
+            } else {
+                ScrollView(.horizontal, showsIndicators: false) {
+                    HStack(spacing: 10) {
                         ForEach(store.libraryAssets, id: \.id) { asset in
                             Button {
+                                showingOnDeviceComparison = false
                                 store.loadLibraryAsset(asset)
                             } label: {
-                                VStack(spacing: 6) {
+                                VStack(spacing: 3) {
                                     if let img = store.libraryThumbnails[asset.id] {
                                         Image(nsImage: img)
                                             .resizable()
                                             .aspectRatio(contentMode: .fill)
-                                            .frame(width: 84, height: 84)
+                                            .frame(width: 44, height: 44)
                                             .clipShape(Circle())
                                     } else {
                                         Circle()
-                                            .fill(Color.secondary.opacity(0.2))
-                                            .frame(width: 84, height: 84)
+                                            .fill(.quaternary)
+                                            .frame(width: 44, height: 44)
                                     }
                                     Text(asset.title)
-                                        .font(.caption2.weight(.medium))
+                                        .font(.caption2)
                                         .lineLimit(1)
-                                        .truncationMode(.middle)
+                                        .frame(width: 58)
                                 }
-                                .padding(8)
-                                .frame(maxWidth: .infinity)
-                                .background(Color(nsColor: .controlBackgroundColor), in: RoundedRectangle(cornerRadius: 10))
                             }
                             .buttonStyle(.plain)
                         }
                     }
                 }
             }
-            .padding(18)
         }
     }
 
-    private var verifiedBackupsSection: some View {
-        Section("Verified E-Ink Backups (\(store.backups.count))") {
-            if store.backups.isEmpty {
-                Text("Connect & authorize Mic Pro to auto-sync your current screen, or click 'Sync / Backup'.")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-            } else {
-                ForEach(store.backups.prefix(8)) { entry in
-                    HStack(spacing: 10) {
-                        if let thumb = store.backupThumbnails[entry.id] {
-                            Image(nsImage: thumb)
-                                .resizable()
-                                .interpolation(.none)
-                                .frame(width: 34, height: 34)
-                                .clipShape(Circle())
-                        }
-                        VStack(alignment: .leading, spacing: 2) {
-                            HStack(spacing: 6) {
-                                Text(entry.createdAt)
-                                    .font(.caption.weight(.medium).monospacedDigit())
-                                if entry.isCurrentOnDevice {
-                                    Text("On Device")
-                                        .font(.caption2.weight(.semibold))
-                                        .foregroundStyle(.green)
-                                        .padding(.horizontal, 6)
-                                        .padding(.vertical, 1)
-                                        .background(Color.green.opacity(0.14), in: Capsule())
-                                }
-                            }
-                            Text(entry.id.prefix(12))
-                                .font(.caption2.monospaced())
-                                .foregroundStyle(.secondary)
-                        }
+    private func badgeSwatchRow(selection: Binding<Int>) -> some View {
+        HStack(spacing: 5) {
+            ForEach(EInkPaletteColor.all) { swatch in
+                Button {
+                    selection.wrappedValue = swatch.id
+                    showingOnDeviceComparison = false
+                    store.renderCustomBadge()
+                } label: {
+                    Circle()
+                        .fill(swatch.swiftUIColor)
+                        .frame(width: 17, height: 17)
+                        .overlay(
+                            Circle()
+                                .strokeBorder(
+                                    selection.wrappedValue == swatch.id ? Color.accentColor : Color.primary.opacity(0.25),
+                                    lineWidth: selection.wrappedValue == swatch.id ? 2 : 1
+                                )
+                        )
+                }
+                .buttonStyle(.plain)
+                .help(swatch.name)
+                .accessibilityLabel("Badge color \(swatch.name)")
+            }
+        }
+    }
+}
+
+// MARK: - Native NavigationSplitView-Level E-Ink Inspector
+
+struct SwiftUIEInkInspectorView: View {
+    @Bindable var store: MicProStore
+
+    var body: some View {
+        Form {
+            Section("6-Color Display") {
+                VStack(alignment: .leading, spacing: 6) {
+                    Text("Background Pigment")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                    paletteSwatchRow(selection: $store.einkBackgroundIndex, rerenderBlank: true)
+                }
+
+                Toggle("Photo Dithering", isOn: $store.einkDither)
+                    .onChange(of: store.einkDither) { _, _ in store.rerenderWallpaper() }
+
+                VStack(alignment: .leading, spacing: 4) {
+                    HStack {
+                        Text("Saturation")
+                            .font(.caption)
                         Spacer()
-                        Button("Restore") {
-                            store.restoreBackup(entry)
+                        Text(String(format: "%.2f×", store.einkSaturation))
+                            .font(.caption.monospacedDigit())
+                            .foregroundStyle(.secondary)
+                    }
+                    Slider(value: $store.einkSaturation, in: 0.0...2.0, step: 0.05)
+                        .onChange(of: store.einkSaturation) { _, _ in store.rerenderWallpaper() }
+                }
+
+                if store.einkFit == .cover {
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text("Horizontal Pan").font(.caption)
+                        Slider(value: $store.einkOffsetX, in: -1.0...1.0)
+                            .onChange(of: store.einkOffsetX) { _, _ in store.rerenderWallpaper() }
+                    }
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text("Vertical Pan").font(.caption)
+                        Slider(value: $store.einkOffsetY, in: -1.0...1.0)
+                            .onChange(of: store.einkOffsetY) { _, _ in store.rerenderWallpaper() }
+                    }
+                }
+            }
+
+            Section("Text Overlay") {
+                TextField("Banner Text", text: $store.einkBannerText, prompt: Text("Optional label"))
+                    .onChange(of: store.einkBannerText) { _, _ in store.rerenderWallpaper() }
+
+                Picker("Position", selection: $store.einkBannerPosition) {
+                    Text("Bottom").tag(WallpaperRenderOptions.LabelPosition.bottom)
+                    Text("Top").tag(WallpaperRenderOptions.LabelPosition.top)
+                }
+                .pickerStyle(.segmented)
+                .controlSize(.small)
+                .onChange(of: store.einkBannerPosition) { _, _ in store.rerenderWallpaper() }
+
+                VStack(alignment: .leading, spacing: 6) {
+                    Text("Text Pigment")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                    paletteSwatchRow(selection: $store.einkBannerTextColorIndex)
+                }
+
+                VStack(alignment: .leading, spacing: 6) {
+                    Text("Fill Pigment")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                    paletteSwatchRow(selection: $store.einkBannerBgColorIndex)
+                }
+            }
+
+            Section("Device Backups (\(store.backups.count))") {
+                if store.backups.isEmpty {
+                    Text("Connect Mic Pro and sync to back up your current display.")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                } else {
+                    ForEach(store.backups.prefix(5)) { entry in
+                        HStack(spacing: 8) {
+                            if let thumb = store.backupThumbnails[entry.id] {
+                                Image(nsImage: thumb)
+                                    .resizable()
+                                    .interpolation(.none)
+                                    .frame(width: 26, height: 26)
+                                    .clipShape(Circle())
+                            }
+                            VStack(alignment: .leading, spacing: 1) {
+                                Text(shortBackupTimestamp(entry.createdAt))
+                                    .font(.caption2.monospacedDigit().weight(.medium))
+                                    .lineLimit(1)
+                                Text(entry.isCurrentOnDevice ? "On Device" : String(entry.id.prefix(8)))
+                                    .font(.caption2)
+                                    .foregroundStyle(entry.isCurrentOnDevice ? .green : .secondary)
+                                    .lineLimit(1)
+                            }
+                            Spacer(minLength: 4)
+                            if !entry.isCurrentOnDevice {
+                                Button("Restore") {
+                                    store.restoreBackup(entry)
+                                }
+                                .controlSize(.mini)
+                                .disabled(store.busy || !store.primaryControlAvailable)
+                            }
                         }
-                        .controlSize(.small)
-                        .disabled(store.busy || !store.primaryControlAvailable || entry.isCurrentOnDevice)
-                        .help(entry.isCurrentOnDevice ? "This exact backup is already displayed on your Mic Pro" : "Restore this verified backup to Mic Pro over Port 10")
+                        .contextMenu {
+                            Button("Restore to Mic Pro") {
+                                store.restoreBackup(entry)
+                            }
+                            .disabled(store.busy || !store.primaryControlAvailable || entry.isCurrentOnDevice)
+                        }
                     }
                 }
             }
         }
+        .formStyle(.grouped)
     }
 
     private func paletteSwatchRow(selection: Binding<Int>, rerenderBlank: Bool = false) -> some View {
@@ -517,10 +631,13 @@ struct SwiftUIEInkStudioView: View {
                 } label: {
                     Circle()
                         .fill(swatch.swiftUIColor)
-                        .frame(width: 20, height: 20)
+                        .frame(width: 18, height: 18)
                         .overlay(
                             Circle()
-                                .strokeBorder(selection.wrappedValue == swatch.id ? Color.accentColor : Color.primary.opacity(0.25), lineWidth: selection.wrappedValue == swatch.id ? 2.5 : 1)
+                                .strokeBorder(
+                                    selection.wrappedValue == swatch.id ? Color.accentColor : Color.primary.opacity(0.25),
+                                    lineWidth: selection.wrappedValue == swatch.id ? 2 : 1
+                                )
                         )
                 }
                 .buttonStyle(.plain)
@@ -530,25 +647,10 @@ struct SwiftUIEInkStudioView: View {
         }
     }
 
-    private func badgeSwatchRow(selection: Binding<Int>) -> some View {
-        HStack(spacing: 6) {
-            ForEach(EInkPaletteColor.all) { swatch in
-                Button {
-                    selection.wrappedValue = swatch.id
-                    store.renderCustomBadge()
-                } label: {
-                    Circle()
-                        .fill(swatch.swiftUIColor)
-                        .frame(width: 20, height: 20)
-                        .overlay(
-                            Circle()
-                                .strokeBorder(selection.wrappedValue == swatch.id ? Color.accentColor : Color.primary.opacity(0.25), lineWidth: selection.wrappedValue == swatch.id ? 2.5 : 1)
-                        )
-                }
-                .buttonStyle(.plain)
-                .help(swatch.name)
-                .accessibilityLabel("Badge color \(swatch.name)")
-            }
+    private func shortBackupTimestamp(_ raw: String) -> String {
+        if let parsed = ISO8601DateFormatter().date(from: raw) {
+            return parsed.formatted(date: .abbreviated, time: .shortened)
         }
+        return String(raw.prefix(16))
     }
 }

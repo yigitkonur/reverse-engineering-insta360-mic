@@ -15,7 +15,7 @@ jobs={
  'Sidebar':['SidebarPresentation','EdgeDockIntent','DockMicAction','EdgeDockLayout'],
  'CodexQuota':['DeviceConfig','CodexQuota'],
  'Transfers':['Protocol','WallpaperReadPlan','RecordingTransfers'],
- 'LC3Audio':['Protocol','WallpaperReadPlan','LC3AudioCodec','TXSettingsCodec'],
+ 'LC3Audio':['Protocol','WallpaperReadPlan','LC3AudioCodec','TXSettingsCodec','AudioRouting'],
 }
 with tempfile.TemporaryDirectory(prefix='micpro-public-tests-') as temporary:
  folder=Path(temporary);config=folder/'fixture.json'
@@ -35,5 +35,5 @@ with tempfile.TemporaryDirectory(prefix='micpro-public-tests-') as temporary:
    break
  if not extra_flags and Path('/Library/Developer/CommandLineTools/SDKs/MacOSX26.5.sdk').is_dir():
   extra_flags=['-sdk','/Library/Developer/CommandLineTools/SDKs/MacOSX26.5.sdk']
- subprocess.run(['swiftc','-typecheck',*extra_flags,'-module-cache-path',str(folder/'cache'),*[str(p) for p in sorted((root/'Sources').glob('*.swift'))],'-framework','AppKit','-framework','AudioToolbox','-framework','AVFoundation','-framework','Carbon','-framework','CoreBluetooth','-framework','CoreAudio','-framework','IOBluetooth','-framework','SwiftUI'],check=True)
+ subprocess.run(['swiftc','-typecheck',*extra_flags,'-module-cache-path',str(folder/'cache'),*[str(p) for p in sorted((root/'Sources').glob('*.swift'))],'-framework','AppKit','-framework','AudioToolbox','-framework','AVFoundation','-framework','Carbon','-framework','Charts','-framework','CoreBluetooth','-framework','CoreAudio','-framework','IOBluetooth','-framework','ServiceManagement','-framework','SwiftUI'],check=True)
 print('PASS: checked '+', '.join(selected)+' and full-source typecheck')

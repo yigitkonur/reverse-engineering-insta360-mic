@@ -1,7 +1,7 @@
 import AppKit
 import SwiftUI
 
-/// Compact AppKit circular device silhouette kept for EdgeDock.swift.
+/// Compact AppKit circular device silhouette kept for optional EdgeDock.swift.
 final class MicDeviceView: NSView {
     var connected = false
     var recording = false
@@ -41,104 +41,20 @@ final class MicDeviceView: NSView {
     }
 }
 
-/// Resizable macOS SwiftUI Studio Window hosting all Mic Pro features (48 kHz LC3, 18 TX Settings, E-Ink Studio, Recordings, Power & Logs).
-@MainActor
-final class ControlPanel: NSObject, NSWindowDelegate {
-    let window: NSWindow
-    let store: MicProStore
-    weak var probe: Probe?
-    var wallpaperEditor: WallpaperEditor?
-    var wallpaperLibrary: WallpaperLibraryWindow?
-
-    var selectedTab: Int { store.selectedSection.legacyTabIndex }
-
-    init(probe: Probe?) {
-        self.probe = probe
-        self.store = MicProStore(probe: probe)
-        let hosting = NSHostingController(rootView: MicProStudioRootView(store: self.store))
-        let win = NSWindow(
-            contentRect: NSRect(x: 0, y: 0, width: 1080, height: 720),
-            styleMask: [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView],
-            backing: .buffered,
-            defer: false
-        )
-        win.title = "Mic Pro Studio"
-        win.toolbarStyle = .unified
-        win.minSize = NSSize(width: 920, height: 620)
-        win.isReleasedWhenClosed = false
-        win.contentViewController = hosting
-        win.setFrameAutosaveName("MicProStudioWindowFrame")
-        win.center()
-        self.window = win
-        super.init()
-        self.window.delegate = self
-    }
-
-    func show() {
-        store.syncFromProbe()
-        NSApp.activate(ignoringOtherApps: true)
-        window.makeKeyAndOrderFront(nil)
-        UserDefaults.standard.set(true, forKey: "sidebarWasVisible")
-    }
-
-    @objc func hide() {
-        window.orderOut(nil)
-        UserDefaults.standard.set(false, forKey: "sidebarWasVisible")
-    }
-
-    func toggle() {
-        if window.isVisible {
-            hide()
-        } else {
-            show()
-        }
-    }
-
-    func selectTab(_ value: Int) {
-        store.selectedSection = StudioSection.fromLegacyTab(value)
-    }
-
-    func selectSection(_ section: StudioSection) {
-        store.selectedSection = section
-    }
-
-    func update(probe: Probe) {
-        store.syncFromProbe()
-    }
-
-    func updateRecordingProgress(id: String, found: Int, details: Int, scanning: Bool) {
-        store.updateRecordingScanProgress(id: id, found: found, details: details, scanning: scanning)
-    }
-
-    func windowShouldClose(_ sender: NSWindow) -> Bool {
-        hide()
-        return false
-    }
-}
-
 extension Probe {
-    @MainActor
-    func ensureStudioControlPanel() -> ControlPanel {
-        if let existing = controlPanel { return existing }
-        let created = ControlPanel(probe: self)
-        controlPanel = created
-        return created
-    }
-
     @objc func toggleControlPanel() {
         Task { @MainActor in
-            let panel = ensureStudioControlPanel()
-            menuPopover?.close()
-            panel.toggle()
+            if studioWindowVisible, let win = NSApp.windows.first(where: { $0.title == "Mic Pro Studio" && $0.isVisible }) {
+                win.close()
+            } else {
+                studioStore.requestOpenStudio(section: nil)
+            }
         }
     }
 
     @objc func showControlPanel() {
         Task { @MainActor in
-            let panel = ensureStudioControlPanel()
-            menuPopover?.close()
-            panel.show()
-            panel.update(probe: self)
+            studioStore.requestOpenStudio(section: nil)
         }
     }
 
@@ -151,17 +67,14 @@ extension Probe {
             lastActionSummary = "Audio selection failed: " + error.localizedDescription
         }
         Task { @MainActor in
-            controlPanel?.update(probe: self)
-            menuPopover?.update(probe: self)
+            studioStore.syncFromProbe()
         }
         edgeDock?.refresh()
     }
 
     @objc func chooseWallpaperImage() {
         Task { @MainActor in
-            let panel = ensureStudioControlPanel()
-            panel.selectSection(.eink)
-            panel.show()
+            studioStore.requestOpenStudio(section: .eink)
         }
     }
 
@@ -182,28 +95,28 @@ extension Probe {
         let ok = payload["ok"] as? Bool == true
         if let action = payload["action"] as? String {
             let names = [
-                "vibrate": "Vibration alert",
-                "blink": "LED alert",
-                "wallpaper-backup": "Wallpaper backup",
-                "wallpaper-upload": "Wallpaper upload",
-                "wallpaper-restore": "Wallpaper restore",
+                "vibrate": "Vibration cue",
+                "blink": "Status lights",
+                "wallpaper-backup": "E-Ink backup",
+                "wallpaper-upload": "E-Ink upload",
+                "wallpaper-restore": "E-Ink restore",
             ]
             if let name = names[action] {
-                lastActionSummary = ok ? name + " complete · Verified by device" : name + " failed: " + (payload["error"] as? String ?? "See diagnostic log")
+                lastActionSummary = ok ? name + " complete" : name + " failed"
             }
         } else if let error = payload["error"] as? String {
             lastActionSummary = "Operation incomplete: " + error
         }
         Task { @MainActor in
-            controlPanel?.store.receiveAgentPayload(id: id, payload: payload)
-            controlPanel?.update(probe: self)
-            menuPopover?.update(probe: self)
+            studioStore.receiveAgentPayload(id: id, payload: payload)
+            studioStore.syncFromProbe()
         }
         guard let workflow = screenUI, workflow.id == id else { return }
         if let backup = workflow.acceptBackup(payload) {
             Task { @MainActor [weak self] in
                 guard let self else { return }
-                self.controlPanel?.store.einkStatusMessage = "Step 2/2: Uploading verified 6-color E-Ink panel over Port 10…"
+                self.studioStore.einkStatusMessage = "Uploading to Mic Pro…"
+                self.studioStore.setToolbarStatus("Uploading E-Ink display…")
                 self.startWallpaperUpload(id: workflow.id, action: "wallpaper-upload", image: workflow.image, backup: backup)
             }
         } else {

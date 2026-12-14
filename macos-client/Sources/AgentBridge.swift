@@ -39,12 +39,12 @@ extension Probe {
         result["edge_dock"] = ["enabled":edgeDock?.enabled == true,"revealed":edgeDock?.revealed == true,"always_visible":edgeDock?.always == true,"compact":edgeDock?.compact == true,"position_fraction":edgeDock?.position ?? 0.6]
         let panelSnapshot: [String: Any] = MainActor.assumeIsolated {
             [
-                "visible": controlPanel?.window.isVisible == true,
+                "visible": studioWindowVisible,
                 "pinned": UserDefaults.standard.bool(forKey: "sidebarPinned"),
                 "shortcut": panelShortcut?.label ?? "Not Registered",
                 "shortcut_error": panelShortcut?.error as Any? ?? NSNull(),
-                "tab": controlPanel?.selectedTab as Any? ?? NSNull(),
-                "section": controlPanel?.store.selectedSection.rawValue as Any? ?? NSNull(),
+                "tab": studioStore.selectedSection.legacyTabIndex,
+                "section": studioStore.selectedSection.rawValue,
             ]
         }
         result["panel"] = panelSnapshot
@@ -301,23 +301,27 @@ extension Probe {
             }
             else if action == "open-popover" {
                 Task { @MainActor in
-                    self.controlPanel?.hide()
-                    if self.menuPopover?.popover.isShown == true {
-                        self.menuPopover?.store.syncFromProbe()
-                    } else {
-                        self.toggleMenuPopover()
-                    }
+                    self.openMenuBarExtraProgrammatically()
                 }
                 agentReply(id, ["ok": true, "action": "open-popover"])
             }
             else if action == "open-studio" {
                 let sectionRaw = (object["section"] as? String) ?? ""
+                let inspectorFlag = object["inspector"] as? Bool
+                let transportFlag = object["transport"] as? String
                 Task { @MainActor in
-                    let panel = self.ensureStudioControlPanel()
-                    if let sec = StudioSection(rawValue: sectionRaw) { panel.selectSection(sec) }
-                    panel.show()
+                    let sec = StudioSection.resolve(sectionRaw)
+                    if let inspectorFlag { self.studioStore.einkInspectorVisible = inspectorFlag }
+                    if let transportFlag { self.studioStore.recordingTransport = transportFlag }
+                    self.studioStore.requestOpenStudio(section: sec)
                 }
                 agentReply(id, ["ok": true, "action": "open-studio", "section": sectionRaw.isEmpty ? "current" : sectionRaw])
+            }
+            else if action == "open-settings" {
+                Task { @MainActor in
+                    self.studioStore.requestOpenSettings()
+                }
+                agentReply(id, ["ok": true, "action": "open-settings"])
             }
             else if action == "vibrate" { startAgentPulse(id: id) }
             else if action == "blink" {

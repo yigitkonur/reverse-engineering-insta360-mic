@@ -13,7 +13,7 @@ enum StudioSection: String, CaseIterable, Identifiable {
     case settings
     case eink
     case recordings
-    case diagnostics
+    case battery
 
     var id: String { rawValue }
 
@@ -24,7 +24,7 @@ enum StudioSection: String, CaseIterable, Identifiable {
         case .settings: return "Mic Settings"
         case .eink: return "E-Ink Studio"
         case .recordings: return "Recordings"
-        case .diagnostics: return "Battery & Advanced"
+        case .battery: return "Battery"
         }
     }
 
@@ -35,7 +35,7 @@ enum StudioSection: String, CaseIterable, Identifiable {
         case .settings: return "slider.horizontal.3"
         case .eink: return "photo.artframe"
         case .recordings: return "folder.fill"
-        case .diagnostics: return "bolt.batteryblock.fill"
+        case .battery: return "battery.75percent"
         }
     }
 
@@ -44,7 +44,7 @@ enum StudioSection: String, CaseIterable, Identifiable {
         case .overview: return 0
         case .settings: return 1
         case .recordings: return 2
-        case .diagnostics: return 3
+        case .battery: return 3
         case .eink: return 4
         case .audio48k: return 5
         }
@@ -55,30 +55,49 @@ enum StudioSection: String, CaseIterable, Identifiable {
         case 0: return .overview
         case 1: return .settings
         case 2: return .recordings
-        case 3: return .diagnostics
+        case 3: return .battery
         case 4: return .eink
         case 5: return .audio48k
         default: return .overview
         }
     }
+
+    static func resolve(_ raw: String) -> StudioSection? {
+        if raw == "diagnostics" { return .battery }
+        return StudioSection(rawValue: raw)
+    }
 }
 
 enum EInkCreatorMode: String, CaseIterable, Identifiable {
+    case aiGenerate
     case photo
     case templates
-    case aiGenerate
     case library
 
     var id: String { rawValue }
 
     var title: String {
         switch self {
+        case .aiGenerate: return "AI Art"
         case .photo: return "Photo"
-        case .templates: return "Badges & QR"
-        case .aiGenerate: return "AI Generate"
-        case .library: return "Library"
+        case .templates: return "Badge & QR"
+        case .library: return "Saved"
         }
     }
+
+    var systemImage: String {
+        switch self {
+        case .aiGenerate: return "wand.and.stars"
+        case .photo: return "photo"
+        case .templates: return "qrcode"
+        case .library: return "square.grid.2x2"
+        }
+    }
+}
+
+enum AlertSurface: String, Equatable, Sendable {
+    case menuBar
+    case studio
 }
 
 enum GuardedMicAction: Identifiable, Equatable {
@@ -108,69 +127,110 @@ enum GuardedMicAction: Identifiable, Equatable {
     var warningDetail: String {
         switch self {
         case .startLC3Monitor, .startLC3Recording:
-            return "Starting 48 kHz HD Audio switches the wireless mode and will pause audio in that app."
+            return "Starting 48 kHz HD Audio switches wireless modes and will pause audio in that app."
         case .disconnectBluetooth, .handoffToPhone:
             return "Disconnecting now will stop microphone audio in that app."
         }
     }
 }
 
+struct ScopedGuardedAction: Identifiable, Equatable {
+    let action: GuardedMicAction
+    let surface: AlertSurface
+    var id: String { "\(surface.rawValue)-\(action.id)" }
+}
+
+struct StudioAlertError: LocalizedError, Identifiable {
+    let id = UUID()
+    let title: String
+    let message: String
+    var errorDescription: String? { title }
+    var recoverySuggestion: String? { message }
+}
+
+struct CommandWriteOutcome: Sendable {
+    let ok: Bool
+    let error: String?
+    let afterDescription: String?
+}
+
+/// Three mutually exclusive voice sound profiles. Every transition changes `noise_reduction`
+/// (off / strong / weak) so the TX hardware confirms each switch with its haptic buzz, and
+/// `activeProfileID` uniquely highlights whichever profile matches confirmed hardware state.
 struct AudioProfilePreset: Identifiable {
     let id: String
     let name: String
+    let shortName: String
     let subtitle: String
     let icon: String
-    let changes: [(TXSettingsCodec.Group, String, String)]
+    let commonTargets: [(String, String)]
+    let moreTargets: [(String, String)]
+
+    var allChanges: [(TXSettingsCodec.Group, String, String)] {
+        commonTargets.map { (.txCommon, $0.0, $0.1) } + moreTargets.map { (.txMore, $0.0, $0.1) }
+    }
+
+    func matches(common: TXCommonState?, more: TXMoreState?) -> Bool {
+        guard let common, let more else { return false }
+        for (field, expected) in commonTargets {
+            if common.valueString(for: field) != expected { return false }
+        }
+        for (field, expected) in moreTargets {
+            if more.valueString(for: field) != expected { return false }
+        }
+        return true
+    }
 
     static let all: [AudioProfilePreset] = [
         AudioProfilePreset(
             id: "studio_bright",
-            name: "Studio Bright",
-            subtitle: "+2 dB · Bright · Low-Cut · Auto Gain",
+            name: "Studio",
+            shortName: "Studio",
+            subtitle: "NR Off · Bright · Low-Cut · Front",
             icon: "sparkles",
-            changes: [
-                (.txCommon, "gain_db", "2"),
-                (.txCommon, "tone", "bright"),
-                (.txMore, "low_cut", "on"),
-                (.txMore, "auto_gain", "auto"),
+            commonTargets: [
+                ("noise_reduction", "off"),
+                ("pure_vocals", "off"),
+                ("tone", "bright"),
+            ],
+            moreTargets: [
+                ("low_cut", "on"),
+                ("auto_gain", "auto"),
+                ("sound_direction", "front"),
             ]
         ),
         AudioProfilePreset(
-            id: "noisy_cafe",
-            name: "Noisy Cafe (AI-NR)",
-            subtitle: "Omni · Strong AI-NR · Pure Vocals · Dynamic",
+            id: "noisy_room",
+            name: "Noisy Room",
+            shortName: "Noisy",
+            subtitle: "Strong NR · Pure Vocals · Dynamic · Omni",
             icon: "wind",
-            changes: [
-                (.txMore, "sound_direction", "omnidirectional"),
-                (.txCommon, "noise_reduction", "strong"),
-                (.txCommon, "pure_vocals", "on"),
-                (.txMore, "low_cut", "on"),
-                (.txMore, "auto_gain", "dynamic"),
+            commonTargets: [
+                ("noise_reduction", "strong"),
+                ("pure_vocals", "on"),
+                ("tone", "normal"),
+            ],
+            moreTargets: [
+                ("low_cut", "on"),
+                ("auto_gain", "dynamic"),
+                ("sound_direction", "omnidirectional"),
             ]
         ),
         AudioProfilePreset(
-            id: "podcast_natural",
-            name: "Podcast Warm",
-            subtitle: "Front · Weak NR · Full Tone · Pure Vocals",
+            id: "podcast_warm",
+            name: "Podcast",
+            shortName: "Podcast",
+            subtitle: "Weak NR · Full Tone · Pure Vocals · Front",
             icon: "mic.and.signal.meter",
-            changes: [
-                (.txMore, "sound_direction", "front"),
-                (.txCommon, "noise_reduction", "weak"),
-                (.txCommon, "pure_vocals", "on"),
-                (.txCommon, "tone", "full"),
-                (.txMore, "low_cut", "on"),
-            ]
-        ),
-        AudioProfilePreset(
-            id: "field_32bit",
-            name: "Field 32-Bit Backup",
-            subtitle: "32-bit Float · Stereo · Loop · Original WAV",
-            icon: "externaldrive.badge.checkmark",
-            changes: [
-                (.txMore, "bit_32_float", "on"),
-                (.txMore, "internal_record_stereo", "on"),
-                (.txMore, "loop_recording", "on"),
-                (.txMore, "record_file_type", "original"),
+            commonTargets: [
+                ("noise_reduction", "weak"),
+                ("pure_vocals", "on"),
+                ("tone", "full"),
+            ],
+            moreTargets: [
+                ("low_cut", "on"),
+                ("auto_gain", "auto"),
+                ("sound_direction", "front"),
             ]
         ),
     ]
@@ -224,18 +284,6 @@ struct TXCommonState: Equatable {
         default: return nil
         }
     }
-
-    mutating func applyOptimistic(field: String, value: String) {
-        switch field {
-        case "recording": recording = (value == "on")
-        case "mute": mute = (value == "on")
-        case "gain_db": if let v = Int(value) { gainDB = max(-12, min(12, v)) }
-        case "noise_reduction": noiseReduction = value
-        case "pure_vocals": pureVocals = (value == "on")
-        case "tone": tone = value
-        default: break
-        }
-    }
 }
 
 struct TXMoreState: Equatable {
@@ -285,24 +333,6 @@ struct TXMoreState: Equatable {
         default: return nil
         }
     }
-
-    mutating func applyOptimistic(field: String, value: String) {
-        switch field {
-        case "bit_32_float": bit32Float = (value == "on")
-        case "internal_record_stereo": internalRecordStereo = (value == "on")
-        case "loop_recording": loopRecording = (value == "on")
-        case "record_file_type": recordFileType = value
-        case "low_cut": lowCut = (value == "on")
-        case "auto_gain": autoGain = value
-        case "sound_direction": soundDirection = value
-        case "power_button": powerButton = value
-        case "disable_buttons": disableButtons = (value == "on")
-        case "vibration": vibration = (value == "on")
-        case "led": led = (value == "on")
-        case "auto_power_off": autoPowerOff = (value == "on")
-        default: break
-        }
-    }
 }
 
 struct RecordingRow: Identifiable, Hashable {
@@ -318,7 +348,7 @@ struct RecordingRow: Identifiable, Hashable {
     let usbRoot: String?
 
     var sizeText: String {
-        sizeBytes > 0 ? MicStyle.bytes(sizeBytes) : "On download"
+        sizeBytes > 0 ? MicStyle.bytes(sizeBytes) : "On export"
     }
 
     var durationText: String {
@@ -350,50 +380,107 @@ struct LocalTakeEntry: Identifiable, Hashable {
 final class LocalWAVPlayer: NSObject, AVAudioPlayerDelegate {
     private var player: AVAudioPlayer?
     private var timer: Timer?
-    var onStateChange: ((_ isPlaying: Bool, _ url: URL?, _ progress: Double, _ duration: Double) -> Void)?
+    var onStateChange: ((_ isPlaying: Bool, _ url: URL?, _ currentTime: TimeInterval, _ duration: TimeInterval) -> Void)?
 
     var isPlaying: Bool { player?.isPlaying == true }
     var currentURL: URL? { player?.url }
+    var currentTime: TimeInterval { player?.currentTime ?? 0 }
+    var duration: TimeInterval { player?.duration ?? 0 }
+
+    func normalizedMeter() -> Double {
+        guard let p = player, p.isPlaying else { return 0 }
+        p.updateMeters()
+        let db = Double(p.averagePower(forChannel: 0))
+        return max(0, min(1, (db + 55.0) / 55.0))
+    }
 
     func toggle(url: URL) {
-        if isPlaying, player?.url == url {
-            stop()
+        if let p = player, p.url == url {
+            if p.isPlaying {
+                p.pause()
+                stopTimer()
+                onStateChange?(false, url, p.currentTime, p.duration)
+            } else {
+                p.play()
+                startTimer()
+                onStateChange?(true, url, p.currentTime, p.duration)
+            }
             return
         }
         play(url: url)
     }
 
     func play(url: URL) {
-        stop()
+        stop(notify: false)
         do {
             let audioPlayer = try AVAudioPlayer(contentsOf: url)
             audioPlayer.delegate = self
+            audioPlayer.isMeteringEnabled = true
             audioPlayer.prepareToPlay()
             audioPlayer.play()
             self.player = audioPlayer
             onStateChange?(true, url, 0, audioPlayer.duration)
-            let tick = Timer(timeInterval: 0.08, repeats: true) { [weak self] _ in
-                guard let self = self, let p = self.player else { return }
-                let dur = max(0.01, p.duration)
-                self.onStateChange?(p.isPlaying, p.url, min(1, p.currentTime / dur), p.duration)
-            }
-            timer = tick
-            RunLoop.main.add(tick, forMode: .common)
+            startTimer()
         } catch {
             onStateChange?(false, nil, 0, 0)
         }
     }
 
-    func stop() {
-        timer?.invalidate()
-        timer = nil
+    func seek(to seconds: TimeInterval, url: URL? = nil) {
+        if let targetURL = url, player?.url != targetURL {
+            do {
+                let audioPlayer = try AVAudioPlayer(contentsOf: targetURL)
+                audioPlayer.delegate = self
+                audioPlayer.isMeteringEnabled = true
+                audioPlayer.prepareToPlay()
+                audioPlayer.currentTime = max(0, min(audioPlayer.duration, seconds))
+                self.player = audioPlayer
+                onStateChange?(false, targetURL, audioPlayer.currentTime, audioPlayer.duration)
+                return
+            } catch {
+                return
+            }
+        }
+        guard let p = player else { return }
+        p.currentTime = max(0, min(p.duration, seconds))
+        onStateChange?(p.isPlaying, p.url, p.currentTime, p.duration)
+    }
+
+    func skip(by delta: TimeInterval, url: URL? = nil) {
+        let base = (url == nil || player?.url == url) ? currentTime : 0
+        seek(to: base + delta, url: url)
+    }
+
+    func stop(notify: Bool = true) {
+        stopTimer()
         player?.stop()
         player = nil
-        onStateChange?(false, nil, 0, 0)
+        if notify {
+            onStateChange?(false, nil, 0, 0)
+        }
+    }
+
+    private func startTimer() {
+        stopTimer()
+        let tick = Timer(timeInterval: 0.12, repeats: true) { [weak self] _ in
+            guard let self, let p = self.player else { return }
+            self.onStateChange?(p.isPlaying, p.url, p.currentTime, p.duration)
+        }
+        timer = tick
+        RunLoop.main.add(tick, forMode: .common)
+    }
+
+    private func stopTimer() {
+        timer?.invalidate()
+        timer = nil
     }
 
     func audioPlayerDidFinishPlaying(_ player: AVAudioPlayer, successfully flag: Bool) {
-        stop()
+        stopTimer()
+        let finishedURL = player.url
+        let dur = player.duration
+        player.currentTime = 0
+        onStateChange?(false, finishedURL, 0, dur)
     }
 }
 
@@ -403,6 +490,8 @@ final class MicProStore {
     weak var probe: Probe?
 
     var selectedSection: StudioSection = .overview
+    var studioOpenRequestToken: UInt64 = 0
+    var settingsOpenRequestToken: UInt64 = 0
 
     // Connection & Hardware Status
     var configured = DeviceConfig.target != nil
@@ -419,14 +508,16 @@ final class MicProStore {
     var busy = false
     var linkNeedsReset = false
     var lastActionSummary = "Ready"
-    var statusBanner: String?
-    var statusIsError = false
-    private var bannerToken: UInt64 = 0
 
-    // Active-Mic Conflict Shield ("Mic Guard")
+    // Native macOS Toolbar Status & Window-Scoped Alerts (Zero fake web bannerBar)
+    var toolbarStatusText: String?
+    private var toolbarStatusToken: UInt64 = 0
+    var studioAlertError: StudioAlertError?
+
+    // Surface-Scoped Active-Mic Conflict Shield ("Mic Guard")
     var activeMicClients: [String] = []
     var isMicActiveInOtherApp = false
-    var pendingGuardedAction: GuardedMicAction?
+    var pendingGuardedAction: ScopedGuardedAction?
 
     var activeMicClientSummary: String {
         activeMicClients.isEmpty ? "another macOS app" : activeMicClients.joined(separator: ", ")
@@ -443,13 +534,15 @@ final class MicProStore {
     var activityText = "Checking Mac audio activity…"
     var recordingStatusText = "On-device Recording: Unknown"
     var internalRecording = false
+    var batteryHistory: [PowerObservation] = []
 
-    // Audio Routing
+    // Audio Routing (CoreAudio HAL privacy-filtered + live observer)
     var inputDevices: [AudioDevice] = []
     var outputDevices: [AudioDevice] = []
     var selectedInputUID = ""
     var selectedOutputUID = ""
     var blackHoleOutputDevice: AudioDevice?
+    private var audioObserver: AudioRoutingObserver?
 
     // Tactile Actions (Rapid 4-cycle LED strobe default)
     var strobeCycles = 4
@@ -477,14 +570,22 @@ final class MicProStore {
     var lc3LastSavedURL: URL?
     var lc3LastError: String?
     var lc3RecentTakes: [LocalTakeEntry] = []
+    var autoPlayTestClip: Bool = {
+        if UserDefaults.standard.object(forKey: "autoPlayTestClip") == nil { return true }
+        return UserDefaults.standard.bool(forKey: "autoPlayTestClip")
+    }() {
+        didSet { UserDefaults.standard.set(autoPlayTestClip, forKey: "autoPlayTestClip") }
+    }
+    private var wasTimedRecordingActive = false
 
-    // Local WAV Playback
+    // Local WAV Playback (Voice Memos-grade interactive waveform player)
     let wavPlayer = LocalWAVPlayer()
     var playingTakeURL: URL?
-    var playbackProgress: Double = 0
-    var playbackDuration: Double = 0
+    var isAudioPlaying = false
+    var playbackTime: TimeInterval = 0
+    var playbackDuration: TimeInterval = 0
 
-    // Port 10 Auth & 18 TX Settings + Instant Optimistic Coalescing Queue
+    // Port 10 Auth & 18 TX Settings (Confirmed-State + Serial DeviceCommandLane)
     var port10Active = false
     var port10Stage = "idle"
     var port10StatusMessage = ""
@@ -493,22 +594,34 @@ final class MicProStore {
     var unlockTotalSeconds: Int = 90
     var unlockSecondsRemaining: Int = 90
     var justUnlockedCelebration = false
-    var settingWriteInFlight = false
+    var pendingFields: Set<String> = []
+    var pendingProfileID: String?
+    var inlineCommandError: String?
+    var retryLastFailedCommand: (() -> Void)?
     var txCommon: TXCommonState?
     var txMore: TXMoreState?
     var txCommonHex = ""
     var txMoreHex = ""
     var autoDeleteAfterTransfer: Bool?
     var lastSettingFeedback: String?
-    var activePresetName: String?
-    private var pendingWriteQueue: [(TXSettingsCodec.Group, String, String)] = []
+
+    var settingWriteInFlight: Bool { !pendingFields.isEmpty || pendingProfileID != nil }
+
+    func isFieldPending(_ field: String) -> Bool {
+        pendingFields.contains(field)
+    }
+
+    var activeProfileID: String? {
+        AudioProfilePreset.all.first(where: { $0.matches(common: txCommon, more: txMore) })?.id
+    }
 
     var isSuperPointingActive: Bool {
         txMore?.soundDirection == "super_pointing"
     }
 
-    // E-Ink Studio 2.0
-    var einkCreatorMode: EInkCreatorMode = .photo
+    // E-Ink Studio 3.0 (Image Playground + Photos HIG)
+    var einkCreatorMode: EInkCreatorMode = .aiGenerate
+    var einkInspectorVisible = false
     var deviceVerifiedWallpaper: NSImage?
     var deviceVerifiedWallpaperPath: String?
     var deviceVerifiedWallpaperMD5: String?
@@ -529,7 +642,7 @@ final class MicProStore {
     var renderedPNGData: Data?
     var renderedByteCount = 0
     var einkRenderError: String?
-    var einkStatusMessage = "Drop an image, pick a badge/QR, or generate with AI."
+    var einkStatusMessage = "Describe artwork below, choose a photo, or create a badge."
     var backups: [BackupEntry] = []
     var backupThumbnails: [String: NSImage] = [:]
 
@@ -562,14 +675,23 @@ final class MicProStore {
     var recordingTransport = "auto"
     var recordingSearch = ""
     var recordings: [RecordingRow] = []
-    var recordingsSummary = "Refresh to list recordings from USB or Bluetooth."
-    var recordingsStatus = "Original files on the transmitter are never deleted."
+    var recordingsSummary = "Choose Bluetooth or USB to browse on-device recordings."
+    var recordingsStatus = ""
     var recordingRequestID: String?
     var recordingTransferActive = false
     var recordingTransferFraction: Double = 0
     var recordingTransferMetrics = ""
     var recordingTransferCanCancel = false
     var lastExportedRecordingPath: String?
+
+    var isUSBAvailable: Bool {
+        if usbVolumeName != nil { return true }
+        if let custom = UserDefaults.standard.string(forKey: "recordingUSBRoot"),
+           (try? USBRecordingStore(root: URL(fileURLWithPath: custom))) != nil {
+            return true
+        }
+        return false
+    }
 
     // Diagnostics & App Prefs
     var powerInsightsText = "Collecting power observations…"
@@ -586,6 +708,7 @@ final class MicProStore {
     var discoveryScanActive = false
 
     private var refreshTimer: Timer?
+    private var workspaceObservers: [NSObjectProtocol] = []
     private var lastVerifiedPathCache: String?
     private var lastLogRefreshAt: Date = .distantPast
     private var lastBackupsRefreshAt: Date = .distantPast
@@ -593,19 +716,27 @@ final class MicProStore {
 
     init(probe: Probe?) {
         self.probe = probe
-        wavPlayer.onStateChange = { [weak self] playing, url, progress, duration in
+        wavPlayer.onStateChange = { [weak self] playing, url, currentTime, duration in
             Task { @MainActor in
                 guard let self else { return }
-                self.playingTakeURL = playing ? url : nil
-                self.playbackProgress = progress
+                self.isAudioPlaying = playing
+                self.playingTakeURL = url
+                self.playbackTime = currentTime
                 self.playbackDuration = duration
             }
         }
+        audioObserver = AudioRoutingObserver { [weak self] in
+            Task { @MainActor in
+                self?.refreshAudioDevices()
+            }
+        }
+        installVolumeObservers()
         wireBackendCallbacks()
         if let existingPath = UserDefaults.standard.string(forKey: "lastVerifiedWallpaperPNG"),
            let existingImg = NSImage(contentsOfFile: existingPath) {
-            sourceImage = existingImg
+            sourceImage = Self.extractVisibleEInkViewport(existingImg)
             sourceImageName = "Current On-Device Screen"
+            einkFit = .cover
             rerenderWallpaper()
         } else {
             createBlankSourceCanvas()
@@ -615,6 +746,48 @@ final class MicProStore {
         refreshWallpaperLibrary()
         syncFromProbe()
         startRefreshTimer()
+    }
+
+    private static func extractVisibleEInkViewport(_ panelImage: NSImage) -> NSImage {
+        let size = panelImage.size
+        // Verified 240×240 hardware backups keep the visible circular E-Ink screen in y: 32..<240.
+        guard abs(size.width - 240) < 2, abs(size.height - 240) < 2 else { return panelImage }
+        let cropped = NSImage(size: NSSize(width: 240, height: 208))
+        cropped.lockFocus()
+        panelImage.draw(
+            in: NSRect(x: 0, y: 0, width: 240, height: 208),
+            from: NSRect(x: 0, y: 32, width: 240, height: 208),
+            operation: .copy,
+            fraction: 1
+        )
+        cropped.unlockFocus()
+        return cropped
+    }
+
+    private func installVolumeObservers() {
+        let nc = NSWorkspace.shared.notificationCenter
+        let mountObs = nc.addObserver(forName: NSWorkspace.didMountNotification, object: nil, queue: .main) { [weak self] _ in
+            Task { @MainActor [weak self] in
+                guard let self else { return }
+                self.probe?.usbVolumeCheckedAt = .distantPast
+                self.syncFromProbe()
+                if self.selectedSection == .recordings && self.recordingTransport == "usb" && self.isUSBAvailable {
+                    self.refreshRecordings()
+                }
+            }
+        }
+        let unmountObs = nc.addObserver(forName: NSWorkspace.didUnmountNotification, object: nil, queue: .main) { [weak self] _ in
+            Task { @MainActor [weak self] in
+                guard let self else { return }
+                self.probe?.usbVolumeCheckedAt = .distantPast
+                self.syncFromProbe()
+                if self.recordingTransport == "usb" && !self.isUSBAvailable {
+                    self.recordings = []
+                    self.recordingsSummary = "Mic Pro USB drive ejected"
+                }
+            }
+        }
+        workspaceObservers = [mountObs, unmountObs]
     }
 
     private func startRefreshTimer() {
@@ -627,6 +800,46 @@ final class MicProStore {
         refreshTimer = timer
         RunLoop.main.add(timer, forMode: .common)
     }
+
+    // MARK: - Window Navigation Requests (Scene Environment Bridge)
+
+    func requestOpenStudio(section: StudioSection?) {
+        if let section {
+            selectedSection = section
+        }
+        studioOpenRequestToken &+= 1
+    }
+
+    func requestOpenSettings() {
+        settingsOpenRequestToken &+= 1
+    }
+
+    // MARK: - Native Toolbar Status & Alerts
+
+    func setToolbarStatus(_ text: String, autoDismissSeconds: Double = 3.2) {
+        toolbarStatusText = text
+        toolbarStatusToken &+= 1
+        let captured = toolbarStatusToken
+        guard autoDismissSeconds > 0 else { return }
+        Task { @MainActor [weak self] in
+            try? await Task.sleep(nanoseconds: UInt64(autoDismissSeconds * 1_000_000_000))
+            guard let self, self.toolbarStatusToken == captured else { return }
+            withAnimation(.easeOut(duration: 0.2)) {
+                self.toolbarStatusText = nil
+            }
+        }
+    }
+
+    func presentStudioError(title: String, message: String) {
+        studioAlertError = StudioAlertError(title: title, message: message)
+    }
+
+    func clearInlineCommandError() {
+        inlineCommandError = nil
+        retryLastFailedCommand = nil
+    }
+
+    // MARK: - Backend Callback Wiring
 
     func wireBackendCallbacks() {
         guard let probe = probe else { return }
@@ -669,64 +882,24 @@ final class MicProStore {
                                 self?.justUnlockedCelebration = false
                             }
                         }
-                        self.setBanner("Controls unlocked! All microphone settings are ready.", isError: false)
+                        self.clearInlineCommandError()
+                        self.setToolbarStatus("Controls unlocked")
                     } else if (reply["error"] as? String) != "cancelled_by_user" {
-                        self.setBanner("Unlock timed out — click Unlock and press the side Power button once.", isError: true)
+                        self.inlineCommandError = "Unlock timed out — click Unlock and press the side Power button once."
                     }
                 } else if mode == .settingsGet {
                     if ok {
-                        self.lastSettingFeedback = "Synced with microphone"
+                        self.lastSettingFeedback = "Synced"
+                        self.setToolbarStatus("Synced with Mic Pro")
                     } else if (reply["error"] as? String) == "needs_physical_authorization" {
-                        self.lastSettingFeedback = "Unlock controls once with a single Power button press."
+                        self.lastSettingFeedback = "Unlock with a single Power button press"
                     } else {
                         self.lastSettingFeedback = "Could not read settings"
-                    }
-                } else if mode == .settingsSet {
-                    self.settingWriteInFlight = false
-                    if ok {
-                        let after = "\(reply["after"] ?? "")"
-                        self.lastSettingFeedback = after.isEmpty ? "Saved" : "Saved (\(after))"
-                        if !self.pendingWriteQueue.isEmpty {
-                            self.drainPendingWriteQueueIfIdle()
-                            return
-                        }
-                        if let presetName = self.activePresetName {
-                            self.activePresetName = nil
-                            self.setBanner("Applied \(presetName) profile.", isError: false, autoDismissSeconds: 3.0)
-                        }
-                    } else {
-                        let err = reply["error"] as? String ?? "rejected"
-                        self.pendingWriteQueue.removeAll()
-                        self.activePresetName = nil
-                        self.lastSettingFeedback = "Could not update setting"
-                        if err != "busy" && err != "cancelled_by_user" {
-                            self.setBanner("Microphone didn't accept that change. Restored previous value.", isError: true, autoDismissSeconds: 4.5)
-                        }
                     }
                 }
                 self.syncFromProbe()
             }
         }
-    }
-
-    func setBanner(_ text: String, isError: Bool, autoDismissSeconds: Double? = nil) {
-        statusBanner = text
-        statusIsError = isError
-        bannerToken &+= 1
-        let captured = bannerToken
-        let delay = autoDismissSeconds ?? (isError ? nil : 4.5)
-        if let delay {
-            Task { @MainActor [weak self] in
-                try? await Task.sleep(nanoseconds: UInt64(delay * 1_000_000_000))
-                guard let self, self.bannerToken == captured else { return }
-                self.statusBanner = nil
-            }
-        }
-    }
-
-    func dismissBanner() {
-        bannerToken &+= 1
-        statusBanner = nil
     }
 
     func syncFromProbe() {
@@ -757,7 +930,7 @@ final class MicProStore {
             batteryPercent = p10Batt.info.percent
             batteryIsPort10Live = true
             batteryIsCached = false
-            batterySource = "Port 10 live"
+            batterySource = "Live"
             powerConnected = p10Batt.info.powerType == 1
         } else {
             batteryPercent = probe.batteryLevel
@@ -776,18 +949,20 @@ final class MicProStore {
         let strings = probe.powerStrings()
         activityText = strings.activity
         recordingStatusText = strings.recording
-        if !settingWriteInFlight && pendingWriteQueue.isEmpty {
-            internalRecording = probe.currentRecording == true || txCommon?.recording == true
-            if let common = probe.latestCommon {
-                txCommon = TXCommonState(data: common)
-                internalRecording = txCommon?.recording ?? (probe.currentRecording == true)
-                txCommonHex = common.map { String(format: "%02x", $0) }.joined(separator: " ")
-            }
-            if let more = probe.latestMore ?? probe.moreSettings {
-                txMore = TXMoreState(data: more)
-                txMoreHex = more.map { String(format: "%02x", $0) }.joined(separator: " ")
-            }
+
+        // Always reflect confirmed hardware bytes (no optimistic drift)
+        if let common = probe.latestCommon {
+            txCommon = TXCommonState(data: common)
+            internalRecording = txCommon?.recording ?? (probe.currentRecording == true)
+            txCommonHex = common.map { String(format: "%02x", $0) }.joined(separator: " ")
+        } else {
+            internalRecording = probe.currentRecording == true
         }
+        if let more = probe.latestMore ?? probe.moreSettings {
+            txMore = TXMoreState(data: more)
+            txMoreHex = more.map { String(format: "%02x", $0) }.joined(separator: " ")
+        }
+
         powerAdviceText = strings.advice
 
         if let started = unlockStartedAt, waitingForPowerButton {
@@ -829,8 +1004,9 @@ final class MicProStore {
         codexSummary = probe.codexQuota.summary
         codexDetail = probe.codexQuota.detail
 
-        if selectedSection == .diagnostics {
+        if selectedSection == .battery || probe.settingsWindowVisible {
             probe.loadPowerHistory()
+            batteryHistory = probe.powerHistory
             powerInsightsText = PowerInsights.summary(probe.powerHistory)
             if Date().timeIntervalSince(lastLogRefreshAt) >= 2 {
                 lastLogRefreshAt = Date()
@@ -851,6 +1027,7 @@ final class MicProStore {
         guard let session = probe?.lc3Session else { return }
         liblc3Available = DynamicLC3Decoder.availableLibraryPath != nil
         liblc3Path = DynamicLC3Decoder.availableLibraryPath
+        let wasActive = lc3Active
         lc3Active = session.active
         lc3Mode = session.mode
         lc3Elapsed = session.elapsedSeconds
@@ -867,13 +1044,28 @@ final class MicProStore {
             sppTelemetryByte13 = Int(rawB13)
         }
         lc3LevelHistory = session.levelHistory
+
+        if session.active && session.mode == .recording && session.targetDuration != nil {
+            wasTimedRecordingActive = true
+        }
+
         if let err = session.lastError, err != lc3LastError {
-            setBanner(err, isError: true)
+            setToolbarStatus(err, autoDismissSeconds: 5.0)
         }
         lc3LastError = session.lastError
+
         if let saved = session.lastSavedURL, saved != lc3LastSavedURL {
             lc3LastSavedURL = saved
             refreshRecentTakes()
+            if wasActive && !session.active && wasTimedRecordingActive && session.frameCount > 0 {
+                wasTimedRecordingActive = false
+                if autoPlayTestClip {
+                    wavPlayer.play(url: saved)
+                    setToolbarStatus("Playing newly recorded 48 kHz clip")
+                }
+            }
+        } else if !session.active {
+            wasTimedRecordingActive = false
         }
     }
 
@@ -897,32 +1089,31 @@ final class MicProStore {
             try AudioRouting.select(uid: uid, direction: direction)
             let name = (direction == .input ? inputDevices : outputDevices).first(where: { $0.uid == uid })?.name ?? uid
             probe?.lastActionSummary = "Switched \(direction == .input ? "input" : "output") to \(name)"
-            setBanner("Switched \(direction == .input ? "Mac input" : "Mac output") to \(name)", isError: false)
+            setToolbarStatus("Switched \(direction == .input ? "input" : "output") to \(name)")
             refreshAudioDevices()
         } catch {
-            setBanner("Audio switch failed: \(error.localizedDescription)", isError: true)
+            presentStudioError(title: "Audio Switch Failed", message: error.localizedDescription)
         }
     }
 
-    // MARK: - Active-Mic Conflict Shield (Mic Guard)
+    // MARK: - Surface-Scoped Active-Mic Conflict Shield (Mic Guard)
 
-    func requestGuardedAction(_ action: GuardedMicAction) {
-        // Re-read fresh mic activity right before executing any disruptive action.
+    func requestGuardedAction(_ action: GuardedMicAction, from surface: AlertSurface) {
         let usage = PowerMonitor.usage(maxAge: 0)
         activeMicClients = (usage["active_input_client_names"] as? [String]) ?? []
         isMicActiveInOtherApp = (usage["mic_input_running"] as? Bool) == true
 
         if isMicActiveInOtherApp {
-            pendingGuardedAction = action
+            pendingGuardedAction = ScopedGuardedAction(action: action, surface: surface)
             return
         }
         executeGuardedAction(action)
     }
 
     func confirmPendingGuardedAction() {
-        guard let action = pendingGuardedAction else { return }
+        guard let scoped = pendingGuardedAction else { return }
         pendingGuardedAction = nil
-        executeGuardedAction(action)
+        executeGuardedAction(scoped.action)
     }
 
     func cancelPendingGuardedAction() {
@@ -946,29 +1137,31 @@ final class MicProStore {
 
     func triggerVibrate() {
         if isSuperPointingActive {
-            setBanner("Firmware locks Noise Reduction while 'Super Pointing' is active — switch pickup off Super Pointing to test haptic, or use Rapid LED Strobe.", isError: true)
+            inlineCommandError = "Vibration test is unavailable in Super Pointing mode. Switch Pickup Mode or use Flash Lights."
             return
         }
+        clearInlineCommandError()
         probe?.vibrateAndReconnect()
-        setBanner("Triggering haptic vibration pulse…", isError: false, autoDismissSeconds: 8)
+        setToolbarStatus("Sending vibration cue…", autoDismissSeconds: 6)
     }
 
     func triggerBlink() {
+        clearInlineCommandError()
         probe?.startAgentBlink(id: UUID().uuidString, duration: strobeHoldSeconds, cycles: strobeCycles)
-        setBanner("Running rapid LED strobe (\(strobeCycles)× flashes)…", isError: false, autoDismissSeconds: 8)
+        setToolbarStatus("Flashing status lights (\(strobeCycles)×)…", autoDismissSeconds: 6)
     }
 
-    func toggleBluetoothConnection() {
+    func toggleBluetoothConnection(from surface: AlertSurface = .studio) {
         if bluetoothConnected {
-            requestGuardedAction(.disconnectBluetooth)
+            requestGuardedAction(.disconnectBluetooth, from: surface)
         } else {
             probe?.toggleBluetooth()
         }
     }
 
-    func toggleDeviceHandoff() {
+    func toggleDeviceHandoff(from surface: AlertSurface = .studio) {
         if !handoffSuppressed {
-            requestGuardedAction(.handoffToPhone)
+            requestGuardedAction(.handoffToPhone, from: surface)
         } else {
             probe?.toggleDeviceOwnership()
         }
@@ -977,11 +1170,12 @@ final class MicProStore {
     func refreshAllStatus() {
         probe?.refreshPowerStatus()
         syncFromProbe()
+        setToolbarStatus("Refreshing device status…", autoDismissSeconds: 2.0)
     }
 
     func resetBluetoothConnection() {
         probe?.resetBluetoothLink()
-        setBanner("Refreshing Bluetooth audio connection…", isError: false, autoDismissSeconds: 5)
+        setToolbarStatus("Refreshing Bluetooth connection…", autoDismissSeconds: 4.5)
         syncFromProbe()
     }
 
@@ -997,19 +1191,21 @@ final class MicProStore {
         return outputDevices.first(where: { $0.uid == lc3MonitorOutputUID })?.id
     }
 
-    func startLC3Recording() {
-        requestGuardedAction(.startLC3Recording)
+    func startLC3Recording(from surface: AlertSurface = .studio) {
+        requestGuardedAction(.startLC3Recording, from: surface)
     }
 
-    func startLC3Monitor() {
-        requestGuardedAction(.startLC3Monitor)
+    func startLC3Monitor(from surface: AlertSurface = .studio) {
+        requestGuardedAction(.startLC3Monitor, from: surface)
     }
 
     private func startLC3RecordingUnchecked() {
         guard let probe = probe else { return }
         if probe.lc3Session == nil { probe.lc3Session = LC3AudioSession(probe: probe) }
         wireBackendCallbacks()
+        if wavPlayer.isPlaying { wavPlayer.stop() }
         let dur: TimeInterval? = lc3RecordDurationSeconds > 0 ? TimeInterval(lc3RecordDurationSeconds) : nil
+        wasTimedRecordingActive = dur != nil
         probe.lc3Session?.startRecord(
             id: nil,
             seconds: dur,
@@ -1024,6 +1220,7 @@ final class MicProStore {
         guard let probe = probe else { return }
         if probe.lc3Session == nil { probe.lc3Session = LC3AudioSession(probe: probe) }
         wireBackendCallbacks()
+        if wavPlayer.isPlaying { wavPlayer.stop() }
         probe.lc3Session?.startMonitor(id: nil, outputDeviceID: resolvedMonitorOutputDeviceID())
         syncLC3State()
     }
@@ -1049,7 +1246,7 @@ final class MicProStore {
             .compactMap { url -> LocalTakeEntry? in
                 let vals = try? url.resourceValues(forKeys: [.fileSizeKey, .contentModificationDateKey])
                 let size = vals?.fileSize ?? 0
-                guard size > 44 else { return nil } // Ignore empty 44-byte WAV headers
+                guard size > 44 else { return nil }
                 return LocalTakeEntry(
                     id: url.path,
                     url: url,
@@ -1072,20 +1269,21 @@ final class MicProStore {
         NSWorkspace.shared.activateFileViewerSelecting([url])
     }
 
-    // MARK: - Port 10 Auth, 18 TX Settings & Sequential Audio Presets
+    // MARK: - Port 10 Auth & Confirmed-State Serial DeviceCommandLane
 
     func startPort10Authorize() {
         guard let probe = probe else { return }
+        clearInlineCommandError()
         if probe.port10Session == nil { probe.port10Session = Port10DirectSession(probe: probe) }
         wireBackendCallbacks()
         probe.port10Session?.startAuthorize(id: nil, timeout: 90)
     }
 
     func cancelPort10() {
-        pendingWriteQueue.removeAll()
-        settingWriteInFlight = false
-        activePresetName = nil
+        pendingFields.removeAll()
+        pendingProfileID = nil
         unlockStartedAt = nil
+        probe?.userCommandLaneBusy = false
         probe?.port10Session?.cancel()
     }
 
@@ -1096,85 +1294,194 @@ final class MicProStore {
         probe.port10Session?.startSettingsGet(id: nil)
     }
 
+    /// Serializes a single whole-group write (1..N fields in the same group) through `DeviceCommandLane`.
+    private func executeGroupBatchOnLane(
+        group: TXSettingsCodec.Group,
+        changes: [(String, String)]
+    ) async -> CommandWriteOutcome {
+        guard let probe = probe else {
+            return CommandWriteOutcome(ok: false, error: "not_connected", afterDescription: nil)
+        }
+        let lane = probe.commandLane
+        probe.userCommandLaneBusy = true
+        defer {
+            Task { @MainActor [weak probe] in
+                guard let probe else { return }
+                let stillBusy = await probe.commandLane.isBusy
+                probe.userCommandLaneBusy = stillBusy
+            }
+        }
+        do {
+            let store = self
+            return try await lane.enqueue {
+                await MainActor.run {
+                    store.wireBackendCallbacks()
+                }
+                // Wait cleanly if a background telemetry poll is finishing its RFCOMM close (up to 3s).
+                for _ in 0..<60 {
+                    let isClear = await MainActor.run { () -> Bool in
+                        guard let p = store.probe else { return true }
+                        return p.port10Session?.active != true && p.recordingReader?.busy != true && !p.deviceTransactionBusy
+                    }
+                    if isClear { break }
+                    try? await Task.sleep(nanoseconds: 50_000_000)
+                }
+
+                return await withCheckedContinuation { (continuation: CheckedContinuation<CommandWriteOutcome, Never>) in
+                    Task { @MainActor in
+                        guard let probe = store.probe else {
+                            continuation.resume(returning: CommandWriteOutcome(ok: false, error: "not_connected", afterDescription: nil))
+                            return
+                        }
+                        if probe.port10Session == nil {
+                            probe.port10Session = Port10DirectSession(probe: probe)
+                            store.wireBackendCallbacks()
+                        }
+                        probe.port10Session?.startSettingsSetBatch(id: nil, group: group, changes: changes) { reply in
+                            let ok = (reply["ok"] as? Bool) == true
+                            let err = reply["error"] as? String
+                            let after = reply["after"].map { "\($0)" }
+                            continuation.resume(returning: CommandWriteOutcome(ok: ok, error: err, afterDescription: after))
+                        }
+                    }
+                }
+            }
+        } catch {
+            return CommandWriteOutcome(ok: false, error: error.localizedDescription, afterDescription: nil)
+        }
+    }
+
     func setTXSetting(group: TXSettingsCodec.Group, field: String, value: String) {
         guard let probe = probe else { return }
         if probe.lc3Session?.active == true {
-            setBanner("Pause HD Live Monitor before changing microphone settings.", isError: true, autoDismissSeconds: 3.5)
+            inlineCommandError = "Stop HD Live Monitor before changing microphone settings."
+            setToolbarStatus("Stop HD Live Monitor first")
             return
         }
-        if probe.port10Session == nil { probe.port10Session = Port10DirectSession(probe: probe) }
-        wireBackendCallbacks()
+        clearInlineCommandError()
+        pendingFields.insert(field)
+        lastSettingFeedback = "Updating…"
 
-        // 1. Instant optimistic UI mutation (<16ms visual response, zero freeze on rapid taps)
-        withAnimation(.snappy(duration: 0.16)) {
-            if group == .txCommon {
-                txCommon?.applyOptimistic(field: field, value: value)
-                if field == "recording" { internalRecording = (value == "on") }
-                if field == "mute", var raw = probe.latestCommon, raw.count > 1 {
-                    raw[1] = (value == "on") ? 1 : 0
-                    probe.latestCommon = raw
-                    probe.updateStatusTitle()
+        Task { @MainActor [weak self] in
+            guard let self else { return }
+            let outcome = await self.executeGroupBatchOnLane(group: group, changes: [(field, value)])
+            self.pendingFields.remove(field)
+            self.syncFromProbe()
+
+            if outcome.ok {
+                self.lastSettingFeedback = "Saved"
+                self.setToolbarStatus("Updated \(Self.friendlyFieldName(field))", autoDismissSeconds: 2.2)
+            } else if outcome.error != "cancelled_by_user" {
+                self.lastSettingFeedback = "Update failed"
+                self.inlineCommandError = Self.friendlyWriteError(outcome.error)
+                self.retryLastFailedCommand = { [weak self] in
+                    self?.setTXSetting(group: group, field: field, value: value)
                 }
-            } else {
-                txMore?.applyOptimistic(field: field, value: value)
             }
         }
-
-        // 2. Coalesce rapid taps on the same field so only the latest intent hits Bluetooth
-        pendingWriteQueue.removeAll { $0.0 == group && $0.1 == field }
-        pendingWriteQueue.append((group, field, value))
-        lastSettingFeedback = "Syncing…"
-        drainPendingWriteQueueIfIdle()
     }
 
     func applyAudioPreset(_ preset: AudioProfilePreset) {
         guard port10Authorized else {
-            setBanner("Unlock controls once before applying a sound profile.", isError: true)
+            inlineCommandError = "Unlock controls once with the side Power button before switching sound profiles."
             return
         }
         if probe?.lc3Session?.active == true {
-            setBanner("Pause HD Live Monitor before switching sound profiles.", isError: true, autoDismissSeconds: 3.5)
+            inlineCommandError = "Stop HD Live Monitor before switching sound profiles."
             return
         }
-        let needed = preset.changes.filter { group, field, target in
-            let current = group == .txCommon ? txCommon?.valueString(for: field) : txMore?.valueString(for: field)
-            return current != target
+
+        let commonDiff = preset.commonTargets.filter { field, target in
+            txCommon?.valueString(for: field) != target
         }
-        guard !needed.isEmpty else {
-            setBanner("\(preset.name) is already active.", isError: false, autoDismissSeconds: 2.5)
+        let moreDiff = preset.moreTargets.filter { field, target in
+            txMore?.valueString(for: field) != target
+        }
+
+        if commonDiff.isEmpty && moreDiff.isEmpty {
+            setToolbarStatus("\(preset.name) is already active", autoDismissSeconds: 2.0)
             return
         }
-        activePresetName = preset.name
-        withAnimation(.snappy(duration: 0.18)) {
-            for (group, field, target) in needed {
-                if group == .txCommon {
-                    txCommon?.applyOptimistic(field: field, value: target)
-                } else {
-                    txMore?.applyOptimistic(field: field, value: target)
+
+        clearInlineCommandError()
+        pendingProfileID = preset.id
+        let tracked = commonDiff.map(\.0) + moreDiff.map(\.0)
+        pendingFields.formUnion(tracked)
+        lastSettingFeedback = "Applying \(preset.name)…"
+
+        Task { @MainActor [weak self] in
+            guard let self else { return }
+            var firstFailure: CommandWriteOutcome?
+
+            if !commonDiff.isEmpty {
+                let res = await self.executeGroupBatchOnLane(group: .txCommon, changes: commonDiff)
+                if !res.ok { firstFailure = res }
+            }
+            if firstFailure == nil, !moreDiff.isEmpty {
+                if !commonDiff.isEmpty {
+                    try? await Task.sleep(nanoseconds: 60_000_000)
                 }
-                pendingWriteQueue.removeAll { $0.0 == group && $0.1 == field }
-                pendingWriteQueue.append((group, field, target))
+                let res = await self.executeGroupBatchOnLane(group: .txMore, changes: moreDiff)
+                if !res.ok { firstFailure = res }
+            }
+
+            for f in tracked { self.pendingFields.remove(f) }
+            if self.pendingProfileID == preset.id { self.pendingProfileID = nil }
+            self.syncFromProbe()
+
+            if let failure = firstFailure, failure.error != "cancelled_by_user" {
+                self.lastSettingFeedback = "Profile incomplete"
+                self.inlineCommandError = Self.friendlyWriteError(failure.error)
+                self.retryLastFailedCommand = { [weak self] in
+                    self?.applyAudioPreset(preset)
+                }
+            } else if firstFailure == nil {
+                self.lastSettingFeedback = "\(preset.name) active"
+                self.setToolbarStatus("Applied \(preset.name) profile", autoDismissSeconds: 2.8)
             }
         }
-        drainPendingWriteQueueIfIdle()
     }
 
-    private func drainPendingWriteQueueIfIdle() {
-        guard !settingWriteInFlight, !pendingWriteQueue.isEmpty,
-              let probe = probe, probe.port10Session?.active != true else { return }
-        if probe.recordingReader?.busy == true {
-            Task { @MainActor [weak self] in
-                try? await Task.sleep(nanoseconds: 120_000_000)
-                self?.drainPendingWriteQueueIfIdle()
-            }
-            return
+    private static func friendlyFieldName(_ field: String) -> String {
+        switch field {
+        case "mute": return "Mute"
+        case "recording": return "On-Device Recording"
+        case "gain_db": return "Mic Gain"
+        case "noise_reduction": return "Noise Canceling"
+        case "pure_vocals": return "Pure Vocals"
+        case "tone": return "Voice Tone"
+        case "low_cut": return "Low-Cut Filter"
+        case "auto_gain": return "Auto Gain"
+        case "sound_direction": return "Pickup Pattern"
+        case "bit_32_float": return "32-Bit Float"
+        case "internal_record_stereo": return "Stereo Backup"
+        case "loop_recording": return "Loop Recording"
+        case "record_file_type": return "Backup Format"
+        case "power_button": return "Power Button"
+        case "disable_buttons": return "Lock Buttons"
+        case "vibration": return "Haptic Feedback"
+        case "led": return "Status Lights"
+        case "auto_power_off": return "Auto Power-Off"
+        default: return field.replacingOccurrences(of: "_", with: " ").capitalized
         }
-        let next = pendingWriteQueue.removeFirst()
-        settingWriteInFlight = true
-        probe.port10Session?.startSettingsSet(id: nil, group: next.0, field: next.1, value: next.2)
     }
 
-    // MARK: - E-Ink Studio 2.0 Actions
+    private static func friendlyWriteError(_ code: String?) -> String {
+        switch code {
+        case "needs_physical_authorization":
+            return "Press the side Power button on Mic Pro once to unlock controls."
+        case "port10_control_unavailable":
+            return "Mic Pro Bluetooth control link is not connected."
+        case "handed_off; return-to-mac required":
+            return "Mic Pro is currently assigned to your phone. Switch it back to Mac first."
+        case "busy":
+            return "Mic Pro is finishing another Bluetooth task. Try again."
+        default:
+            return "Mic Pro didn't confirm that change."
+        }
+    }
+
+    // MARK: - E-Ink Studio 3.0 Actions
 
     func createBlankSourceCanvas() {
         let img = NSImage(size: NSSize(width: 240, height: 208))
@@ -1209,7 +1516,7 @@ final class MicProStore {
             textIndex: badgeTextIndex
         )
         sourceImageName = "Badge · \(badgeHeadline)"
-        einkStatusMessage = "Crisp 6-color badge rendered (zero dithering speckle)."
+        einkStatusMessage = "Badge ready for Mic Pro display."
         rerenderWallpaper()
     }
 
@@ -1219,11 +1526,11 @@ final class MicProStore {
             return
         }
         einkDither = false
-        einkBackgroundIndex = 1 // Pure E-Ink white
+        einkBackgroundIndex = 1
         einkBannerText = ""
         sourceImage = qrImg
         sourceImageName = "QR · \(qrCaption.isEmpty ? qrPayload : qrCaption)"
-        einkStatusMessage = "Scannable QR code rendered for 240×208 E-Ink."
+        einkStatusMessage = "Scannable QR code ready."
         rerenderWallpaper()
     }
 
@@ -1240,7 +1547,7 @@ final class MicProStore {
         }
         aiGenerating = true
         aiError = nil
-        einkStatusMessage = "Generating E-Ink artwork via Cloudflare Worker (\(aiModel.label))…"
+        einkStatusMessage = "Generating artwork…"
 
         let endpoint = aiWorkerURL
         let prompt = aiPrompt
@@ -1265,8 +1572,8 @@ final class MicProStore {
                 self.einkDither = true
                 self.einkSaturation = 1.35
                 self.rerenderWallpaper()
-                self.einkStatusMessage = "AI artwork quantized to 6-color E-Ink (\(result.model)). Ready to upload!"
-                self.setBanner("AI E-Ink image ready — inspect preview and click Upload.", isError: false)
+                self.einkStatusMessage = "Artwork ready — click Upload to Mic Pro."
+                self.setToolbarStatus("AI artwork ready")
                 self.startAICooldown(seconds: 60)
             } catch let err as EInkAIError {
                 self.aiGenerating = false
@@ -1319,7 +1626,7 @@ final class MicProStore {
         guard let img = wallpaperLibrary?.image(for: asset) else { return }
         sourceImage = img
         sourceImageName = asset.title
-        einkStatusMessage = "Loaded '\(asset.title)' from library."
+        einkStatusMessage = "Loaded '\(asset.title)'."
         rerenderWallpaper()
     }
 
@@ -1338,7 +1645,7 @@ final class MicProStore {
             let loaded = try loadWallpaperSource(url)
             sourceImage = loaded
             sourceImageName = url.lastPathComponent
-            einkStatusMessage = "Loaded \(url.lastPathComponent) — preview updated."
+            einkStatusMessage = "Loaded \(url.lastPathComponent)."
             rerenderWallpaper()
         } catch {
             einkRenderError = "Unsupported image (use PNG/JPG up to 20 MB)."
@@ -1350,7 +1657,7 @@ final class MicProStore {
         panel.allowedContentTypes = [.png, .jpeg]
         panel.allowsMultipleSelection = false
         panel.canChooseDirectories = false
-        panel.message = "Choose a PNG or JPEG for the 240×208 6-color E-Ink display."
+        panel.message = "Choose a PNG or JPEG for the 6-color E-Ink display."
         if panel.runModal() == .OK, let url = panel.url {
             importToLibrary(url: url)
         }
@@ -1382,17 +1689,18 @@ final class MicProStore {
 
     func backupCurrentWallpaper() {
         guard let probe = probe else { return }
-        einkStatusMessage = "Reading current E-Ink screen over Port 10…"
+        einkStatusMessage = "Reading current display from Mic Pro…"
+        setToolbarStatus("Syncing E-Ink display…", autoDismissSeconds: 8)
         probe.backupWallpaper()
     }
 
     func uploadRenderedWallpaper() {
         guard let probe = probe, let data = renderedPNGData else {
-            einkRenderError = "Render a valid wallpaper first."
+            einkRenderError = "Render a valid image first."
             return
         }
         guard !probe.deviceTransactionBusy, !probe.handoffSuppressed, probe.primaryControlAvailable else {
-            einkStatusMessage = "Connect Mic Pro over Bluetooth and wait for any active task to finish."
+            einkStatusMessage = "Connect Mic Pro over Bluetooth before uploading."
             return
         }
         let dir = URL(fileURLWithPath: projectRoot + "/logs/wallpaper-ui")
@@ -1402,18 +1710,18 @@ final class MicProStore {
             try data.write(to: target, options: .atomic)
             let id = UUID().uuidString
             probe.screenUI = ScreenUIWorkflow(id: id, image: target.path)
-            einkStatusMessage = "Step 1/2: Backing up current E-Ink panel before writing…"
-            setBanner("Backing up current E-Ink before upload…", isError: false, autoDismissSeconds: 12)
+            einkStatusMessage = "Backing up current display before uploading…"
+            setToolbarStatus("Backing up current E-Ink…", autoDismissSeconds: 12)
             probe.startWallpaperBackup(id: id)
         } catch {
-            einkRenderError = "Failed to stage wallpaper PNG: \(error.localizedDescription)"
+            einkRenderError = "Failed to stage image: \(error.localizedDescription)"
         }
     }
 
     func restoreBackup(_ entry: BackupEntry) {
         guard let probe = probe else { return }
-        einkStatusMessage = "Restoring verified backup \(entry.id.prefix(8))…"
-        setBanner("Restoring E-Ink backup \(entry.id.prefix(8))…", isError: false, autoDismissSeconds: 15)
+        einkStatusMessage = "Restoring backup \(entry.id.prefix(8))…"
+        setToolbarStatus("Restoring E-Ink backup…", autoDismissSeconds: 15)
         probe.startWallpaperUpload(id: UUID().uuidString, action: "wallpaper-restore", image: nil, backup: entry.path)
     }
 
@@ -1425,9 +1733,9 @@ final class MicProStore {
         if panel.runModal() == .OK, let url = panel.url {
             do {
                 try data.write(to: url, options: .atomic)
-                setBanner("Saved E-Ink PNG to \(url.lastPathComponent)", isError: false)
+                setToolbarStatus("Saved \(url.lastPathComponent)")
             } catch {
-                setBanner("Export failed: \(error.localizedDescription)", isError: true)
+                presentStudioError(title: "Export Failed", message: error.localizedDescription)
             }
         }
     }
@@ -1479,12 +1787,18 @@ final class MicProStore {
 
     func refreshRecordings() {
         guard let probe = probe, recordingRequestID == nil else { return }
+        if recordingTransport == "usb" && !isUSBAvailable {
+            recordings = []
+            recordingsSummary = "Mic Pro USB drive not connected"
+            recordingsStatus = ""
+            return
+        }
         let id = UUID().uuidString
         recordingRequestID = id
         recordingTransferActive = true
         recordingTransferFraction = 0
         recordingTransferCanCancel = false
-        recordingsStatus = "Loading recording index (\(recordingTransport.uppercased()))…"
+        recordingsStatus = "Loading recordings…"
         recordingTransferMetrics = ""
         probe.startRecordingRequest(
             id: id,
@@ -1500,7 +1814,7 @@ final class MicProStore {
         recordingTransferActive = true
         recordingTransferFraction = 0
         recordingTransferCanCancel = false
-        recordingsStatus = "Preparing export: \(row.name)…"
+        recordingsStatus = "Exporting \(row.name)…"
         recordingTransferMetrics = ""
         if row.transport == "usb" {
             probe.startRecordingRequest(id: id, transport: "usb", usbRoot: row.usbRoot, relative: row.relativePath)
@@ -1511,7 +1825,7 @@ final class MicProStore {
 
     func cancelRecordingTransfer() {
         guard let id = recordingRequestID, probe?.cancelRecordingTransfer(id) == true else { return }
-        recordingsStatus = "Cancelling transfer; original recording preserved on device…"
+        recordingsStatus = "Cancelling export…"
         recordingTransferCanCancel = false
     }
 
@@ -1524,7 +1838,7 @@ final class MicProStore {
         panel.message = "Select the mounted Mic Pro USB drive (read-only)."
         guard panel.runModal() == .OK, let url = panel.url else { return }
         guard (try? USBRecordingStore(root: url)) != nil else {
-            setBanner(TransferError.invalidRoot.localizedDescription, isError: true)
+            presentStudioError(title: "Not a Mic Pro USB Drive", message: TransferError.invalidRoot.localizedDescription)
             return
         }
         UserDefaults.standard.set(url.path, forKey: "recordingUSBRoot")
@@ -1534,7 +1848,7 @@ final class MicProStore {
 
     func updateRecordingScanProgress(id: String, found: Int, details: Int, scanning: Bool) {
         guard recordingRequestID == id else { return }
-        recordingsStatus = scanning ? "Scanning Bluetooth recordings (found \(found))…" : "Reading file metadata \(details)/\(found)…"
+        recordingsStatus = scanning ? "Scanning recordings (\(found) found)…" : "Reading file details \(details)/\(found)…"
     }
 
     private func syncTransferProgress() {
@@ -1543,7 +1857,7 @@ final class MicProStore {
               snapshot["request_id"] as? String == id else { return }
         let total = (snapshot["total_bytes"] as? NSNumber)?.intValue ?? 0
         let received = (snapshot["received_bytes"] as? NSNumber)?.intValue ?? 0
-        let phase = (snapshot["phase"] as? String) ?? "Transferring…"
+        let phase = (snapshot["phase"] as? String) ?? "Exporting…"
         recordingTransferCanCancel = (snapshot["can_cancel"] as? Bool) == true
         recordingsStatus = phase
         if total > 0 {
@@ -1556,25 +1870,26 @@ final class MicProStore {
 
     func receiveAgentPayload(id: String, payload: [String: Any]) {
         let ok = (payload["ok"] as? Bool) == true
-        let errMsg = (payload["error"] as? String) ?? "see diagnostic log"
+        let errMsg = (payload["error"] as? String) ?? "See diagnostic log for details."
         if let action = payload["action"] as? String {
             switch action {
             case "blink":
-                setBanner(ok ? "Rapid LED strobe complete · Original LED state restored." : "LED strobe failed: \(errMsg)", isError: !ok)
+                setToolbarStatus(ok ? "Status lights flashed" : "Flash lights failed")
+                if !ok { inlineCommandError = errMsg }
             case "vibrate":
-                setBanner(ok ? "Vibration cue verified · Settings restored." : "Vibration cue blocked: \(errMsg)", isError: !ok)
+                setToolbarStatus(ok ? "Vibration cue sent" : "Vibration unavailable")
+                if !ok { inlineCommandError = errMsg }
             case "wallpaper-backup":
-                einkStatusMessage = ok ? "Synced & backed up current on-device E-Ink screen." : "Backup failed: \(errMsg)"
-                if ok { setBanner("Current E-Ink screen synced & backed up.", isError: false) }
-                else { setBanner("E-Ink backup failed: \(errMsg)", isError: true) }
+                einkStatusMessage = ok ? "Synced current display from Mic Pro." : "Sync failed: \(errMsg)"
+                setToolbarStatus(ok ? "E-Ink synced from Mic Pro" : "E-Ink sync failed")
                 refreshBackups()
             case "wallpaper-upload":
-                einkStatusMessage = ok ? "E-Ink wallpaper uploaded and verified by device!" : "Upload failed: \(errMsg)"
-                setBanner(ok ? "E-Ink wallpaper uploaded & verified!" : "E-Ink upload failed: \(errMsg)", isError: !ok)
+                einkStatusMessage = ok ? "Uploaded and verified on Mic Pro." : "Upload failed: \(errMsg)"
+                setToolbarStatus(ok ? "E-Ink updated on Mic Pro" : "E-Ink upload failed")
                 refreshBackups()
             case "wallpaper-restore":
-                einkStatusMessage = ok ? "E-Ink wallpaper restored from backup!" : "Restore failed: \(errMsg)"
-                setBanner(ok ? "E-Ink backup restored & verified!" : "E-Ink restore failed: \(errMsg)", isError: !ok)
+                einkStatusMessage = ok ? "Restored backup to Mic Pro." : "Restore failed: \(errMsg)"
+                setToolbarStatus(ok ? "E-Ink backup restored" : "E-Ink restore failed")
                 refreshBackups()
             default:
                 break
@@ -1609,20 +1924,22 @@ final class MicProStore {
                 }
                 let isUSB = payload["transport"] as? String == "usb"
                 let totalBytes = recordings.reduce(0) { $0 + $1.sizeBytes }
-                recordingsSummary = (isUSB ? "USB Drive" : "Bluetooth OGG Index") + " · \(recordings.count) files" + (totalBytes > 0 ? " · \(MicStyle.bytes(totalBytes))" : "")
-                recordingsStatus = "List updated. Double-click or right-click a recording to export."
+                recordingsSummary = (isUSB ? "USB Drive" : "Bluetooth") + " · \(recordings.count) files" + (totalBytes > 0 ? " · \(MicStyle.bytes(totalBytes))" : "")
+                recordingsStatus = ""
                 recordingTransferFraction = 0
                 recordingTransferMetrics = ""
             } else if let filePath = payload["file"] as? String {
                 lastExportedRecordingPath = filePath
                 recordingTransferFraction = 1
-                recordingsStatus = "Export complete and SHA-256 verified! Original kept on device."
-                setBanner("Exported \(URL(fileURLWithPath: filePath).lastPathComponent)", isError: false)
+                recordingsStatus = "Exported & verified. Original kept on Mic Pro."
+                setToolbarStatus("Exported \(URL(fileURLWithPath: filePath).lastPathComponent)")
             }
         } else {
             let err = (payload["error"] as? String) ?? "Operation incomplete."
             recordingsStatus = err
-            setBanner("Recordings: \(err)", isError: true)
+            if recordingTransport != "usb" || isUSBAvailable {
+                setToolbarStatus("Recordings: \(err)", autoDismissSeconds: 4.5)
+            }
         }
     }
 
@@ -1631,10 +1948,10 @@ final class MicProStore {
     func toggleDiscoveryObservation() {
         if probe?.discoveryObserver != nil {
             probe?.stopDiscoveryObservation()
-            setBanner("Stopped BLE discovery observation.", isError: false)
+            setToolbarStatus("Stopped BLE discovery scan")
         } else {
             probe?.startDiscoveryObservation()
-            setBanner("Observing nearby BLE advertisements for 60s (read-only)…", isError: false)
+            setToolbarStatus("Scanning nearby BLE for 60s…", autoDismissSeconds: 5)
         }
         syncFromProbe()
     }

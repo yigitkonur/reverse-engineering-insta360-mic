@@ -136,7 +136,7 @@ final class InteractiveSerialTest: NSObject, NSWindowDelegate, IOBluetoothRFCOMM
             let scanning = plan.state == .list
             probe?.recordingFilesWindow?.updateProgress(id: id, found: found, details: details, scanning: scanning)
             Task { @MainActor [weak self] in
-                self?.probe?.controlPanel?.updateRecordingProgress(id: id, found: found, details: details, scanning: scanning)
+                self?.probe?.studioStore.updateRecordingScanProgress(id: id, found: found, details: details, scanning: scanning)
             }
         }
         if plan.state == .failed { requestStarted = nil; close(); return }

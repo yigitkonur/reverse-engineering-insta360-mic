@@ -7,6 +7,7 @@ root = Path.home() / 'Library' / 'Application Support' / 'MicProMac' / 'logs' / 
 ACTIONS = (
     'status',
     'open-studio',
+    'open-settings',
     'open-popover',
     'authorize',
     'settings-get',
@@ -31,7 +32,8 @@ PALETTE_CHOICES = ('black', 'white', 'yellow', 'red', 'blue', 'green')
 
 parser = argparse.ArgumentParser(description=__doc__)
 parser.add_argument('action', choices=ACTIONS)
-parser.add_argument('--section', choices=('overview', 'audio48k', 'settings', 'eink', 'recordings', 'diagnostics'), help='Studio section for open-studio')
+parser.add_argument('--section', choices=('overview', 'audio48k', 'settings', 'eink', 'recordings', 'battery', 'diagnostics'), help='Studio section for open-studio')
+parser.add_argument('--inspector', choices=('on', 'off'), help='Toggle E-Ink Studio inspector for open-studio')
 parser.add_argument('--duration', type=float)
 parser.add_argument('--timeout', type=float, help='Authorization wait timeout in seconds (10..180)')
 parser.add_argument('--seconds', type=float, help='48 kHz LC3 recording duration in seconds (1..300)')
@@ -99,7 +101,9 @@ response = root / (req_id + '.response.json')
 payload = {'action': args.action}
 if args.section:
     payload['section'] = args.section
-if args.action in ('recordings-list', 'recordings-download'):
+if args.inspector is not None:
+    payload['inspector'] = args.inspector == 'on'
+if args.action in ('recordings-list', 'recordings-download', 'open-studio') and (args.action != 'open-studio' or args.transport != 'auto'):
     payload['transport'] = args.transport
 if args.usb_root:
     payload['usb_root'] = str(Path(args.usb_root).resolve())
@@ -155,7 +159,7 @@ wait_budget = (
     else 1100 if args.action == 'recordings-list'
     else (args.seconds or 5) + 15 if args.action == 'lc3-record'
     else (args.timeout or 90) + 10 if args.action == 'authorize'
-    else 10 if args.action in ('status', 'open-studio', 'open-popover', 'lc3-status', 'lc3-monitor', 'recordings-progress', 'recordings-cancel', 'wallpaper-render')
+    else 10 if args.action in ('status', 'open-studio', 'open-settings', 'open-popover', 'lc3-status', 'lc3-monitor', 'recordings-progress', 'recordings-cancel', 'wallpaper-render')
     else 200
 )
 deadline = time.monotonic() + wait_budget

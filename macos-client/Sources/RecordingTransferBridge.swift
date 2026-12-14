@@ -2,40 +2,8 @@ import AppKit
 
 extension Probe {
     func updateStatusTitle() {
-        let liveBatt = currentBatteryPower?.info.percent ?? batteryLevel
-        let isMuted = (latestCommon.flatMap { TXCommonState(data: $0)?.mute }) == true
-        let isLC3 = lc3Session?.active == true
-        let isCharging = currentBatteryPower?.info.powerType == 1
-        let hasUSB = !connectedUSBVolumes().isEmpty
-
-        let symbolName: String
-        if hasUSB {
-            symbolName = "externaldrive.fill"
-        } else if isMuted && SystemBattery.device()?.isConnected() == true {
-            symbolName = "mic.slash.fill"
-        } else if isLC3 {
-            symbolName = "waveform"
-        } else if SystemBattery.device()?.isConnected() == true {
-            symbolName = "mic.fill"
-        } else {
-            symbolName = "mic"
-        }
-        statusItem.button?.image = NSImage(systemSymbolName: symbolName, accessibilityDescription: "Mic Pro")
-
-        if hasUSB {
-            statusItem.button?.title = " USB"
-        } else if let batt = liveBatt, SystemBattery.device()?.isConnected() == true {
-            statusItem.button?.title = isCharging ? " ⚡\(batt)%" : " \(batt)%"
-        } else {
-            statusItem.button?.title = ""
-        }
-
-        if let usb = connectedUSBVolumes().first {
-            statusItem.button?.toolTip = "Mic Pro · USB Storage (\(usb.root.lastPathComponent))"
-        } else if SystemBattery.device()?.isConnected() == true {
-            statusItem.button?.toolTip = isMuted ? "Mic Pro · Muted" : (isCharging ? "Mic Pro · Charging" : "Mic Pro · Connected")
-        } else {
-            statusItem.button?.toolTip = "Mic Pro · Disconnected"
+        Task { @MainActor in
+            self.studioStore.syncFromProbe()
         }
     }
     func connectedUSBVolumes() -> [USBRecordingStore] {

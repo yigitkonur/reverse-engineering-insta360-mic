@@ -31,15 +31,20 @@ final class Port10DirectSession: NSObject, IOBluetoothRFCOMMChannelDelegate {
     private var recAttrsData: Data?
     private var batteryInfo: BatteryInfo?
 
-    // For guarded settingsSet
+    // For guarded settingsSet (single or atomic multi-field group batch)
     private var setGroup: TXSettingsCodec.Group?
+    private var setChanges: [(String, String)] = []
     private var setField: String?
     private var setValue: String?
+    private var requestedTargets: [(field: String, expectedByte: UInt8, offset: Int)] = []
     private var baselineGroupBytes: Data?
     private var proposedGroupBytes: Data?
     private var beforeSemantic: Any?
     private var afterSemantic: Any?
     private var setSent = false
+    private var verifyRetryCount = 0
+    private var verifyScheduleToken: UInt64 = 0
+    private var asyncCompletion: (([String: Any]) -> Void)?
 
     var active: Bool { mode != .idle }
     var waitingForPowerButton: Bool { stage == "waiting_button" }
@@ -60,9 +65,23 @@ final class Port10DirectSession: NSObject, IOBluetoothRFCOMMChannelDelegate {
     }
 
     func startSettingsSet(id: String?, group: TXSettingsCodec.Group, field: String, value: String) {
+        startSettingsSetBatch(id: id, group: group, changes: [(field, value)])
+    }
+
+    func startSettingsSetBatch(
+        id: String?,
+        group: TXSettingsCodec.Group,
+        changes: [(String, String)],
+        completion: (([String: Any]) -> Void)? = nil
+    ) {
         self.setGroup = group
-        self.setField = field
-        self.setValue = value
+        self.setChanges = changes
+        self.setField = changes.first?.0
+        self.setValue = changes.first?.1
+        self.requestedTargets = []
+        self.verifyRetryCount = 0
+        self.verifyScheduleToken &+= 1
+        self.asyncCompletion = completion
         self.waitTimeout = 15
         start(id: id, mode: .settingsSet)
     }
@@ -105,19 +124,25 @@ final class Port10DirectSession: NSObject, IOBluetoothRFCOMMChannelDelegate {
         guard let probe = probe else { return }
         guard !active, !probe.deviceTransactionBusy else {
             let reply: [String: Any] = ["ok": false, "error": "busy"]
+            let cb = asyncCompletion; asyncCompletion = nil
             if let id = id { probe.agentReply(id, reply) }
+            cb?(reply)
             onCompleted?(mode, reply)
             return
         }
         guard !probe.handoffSuppressed else {
             let reply: [String: Any] = ["ok": false, "error": "handed_off; return-to-mac required"]
+            let cb = asyncCompletion; asyncCompletion = nil
             if let id = id { probe.agentReply(id, reply) }
+            cb?(reply)
             onCompleted?(mode, reply)
             return
         }
         guard let device = SystemBattery.device(), device.isConnected(), probe.primaryControlAvailable else {
             let reply: [String: Any] = ["ok": false, "error": "port10_control_unavailable"]
+            let cb = asyncCompletion; asyncCompletion = nil
             if let id = id { probe.agentReply(id, reply) }
+            cb?(reply)
             onCompleted?(mode, reply)
             return
         }
@@ -348,42 +373,70 @@ final class Port10DirectSession: NSObject, IOBluetoothRFCOMMChannelDelegate {
                 send(0x1009, body: Data())
                 return
             }
-            guard let id = identity, let grp = setGroup, let field = setField, let value = setValue,
+            guard let id = identity, let grp = setGroup, !setChanges.isEmpty,
                   let vals = try? settingsResponse(body, identity: id, group: grp.code) else {
                 finish(error: "invalid_baseline_settings"); return
             }
             do {
-                let plan = try TXSettingsCodec.planChange(group: grp, data: vals, field: field, value: value)
+                let plan = try TXSettingsCodec.planMultiChange(group: grp, data: vals, changes: setChanges)
                 baselineGroupBytes = vals
                 proposedGroupBytes = plan.proposed
-                beforeSemantic = plan.before
-                afterSemantic = plan.after
+                requestedTargets = plan.requestedTargets
+                beforeSemantic = plan.changedFields.first?.before ?? ""
+                afterSemantic = plan.changedFields.first?.after ?? ""
+                if plan.changedFields.isEmpty {
+                    // Already at exact target values — verified no-op!
+                    if grp == .txCommon { commonData = vals; probe?.latestCommon = vals }
+                    else { moreData = vals; probe?.latestMore = vals; probe?.moreSettings = vals }
+                    finish(error: nil)
+                    return
+                }
                 guard !setSent else { finish(error: "duplicate_set_blocked"); return }
                 setSent = true
                 stage = "set_write"
                 let writeBody = Data([1, UInt8(grp.code & 0xFF), UInt8(grp.code >> 8)]) + id + plan.proposed
                 send(0x1015, body: writeBody)
             } catch {
-                if grp == .txCommon { commonData = vals; probe?.latestCommon = vals }
-                else { moreData = vals; probe?.latestMore = vals; probe?.moreSettings = vals }
-                finish(error: nil)
+                finish(error: "invalid_setting_value")
             }
 
         case "set_write":
             guard status == 0, body.isEmpty, let id = identity, let grp = setGroup else {
                 finish(error: "device_rejected_set_status_\(status)"); return
             }
-            stage = "set_verify"
-            send(0x1014, body: groupQueryBody(grp, id: id))
+            // Wait for TX DSP / internal flash WAV open-close to settle before postflight readback.
+            let includesRecording = setChanges.contains { $0.0 == "recording" }
+            let settleDelay: TimeInterval = includesRecording ? 0.28 : 0.12
+            stage = "set_verify_wait"
+            verifyScheduleToken &+= 1
+            let token = verifyScheduleToken
+            DispatchQueue.main.asyncAfter(deadline: .now() + settleDelay) { [weak self] in
+                guard let self = self, self.active, self.verifyScheduleToken == token else { return }
+                self.stage = "set_verify"
+                self.send(0x1014, body: self.groupQueryBody(grp, id: id))
+            }
 
         case "set_verify":
-            guard status == 0, let id = identity, let grp = setGroup, let proposed = proposedGroupBytes,
+            guard status == 0, let id = identity, let grp = setGroup,
                   let vals = try? settingsResponse(body, identity: id, group: grp.code) else {
                 finish(error: "postflight_readback_failed"); return
             }
             if grp == .txCommon { commonData = vals; probe?.latestCommon = vals }
             else { moreData = vals; probe?.latestMore = vals; probe?.moreSettings = vals }
-            if vals != proposed {
+            if !TXSettingsCodec.matchesTargets(data: vals, targets: requestedTargets) {
+                if verifyRetryCount < 1 {
+                    verifyRetryCount += 1
+                    stage = "set_verify_wait"
+                    verifyScheduleToken &+= 1
+                    let token = verifyScheduleToken
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.26) { [weak self] in
+                        guard let self = self, self.active, self.verifyScheduleToken == token else { return }
+                        self.stage = "set_verify"
+                        self.send(0x1014, body: self.groupQueryBody(grp, id: id))
+                    }
+                    return
+                }
+                probe?.log("Port 10 postflight mismatch on \(grp.rawValue): expected=\(requestedTargets.map { "\($0.field)=\($0.expectedByte)" }.joined(separator: ",")) got=\(vals.map { String(format: "%02x", $0) }.joined(separator: " "))")
                 finish(error: "postflight_mismatch_after_set")
                 return
             }
@@ -447,20 +500,26 @@ final class Port10DirectSession: NSObject, IOBluetoothRFCOMMChannelDelegate {
         }
         let id = requestID
         requestID = nil
+        let cb = asyncCompletion
+        asyncCompletion = nil
+        if let error = error {
+            probe?.log("Port 10 direct session finished (\(finishedMode)) error=\(error)")
+        }
         if let id = id {
             probe?.agentReply(id, reply)
         }
         if let probe = probe {
             probe.refreshBatteryDisplay()
+            cb?(reply)
             onCompleted?(finishedMode, reply)
             if error == nil, let inv = wallpaperInventory {
                 probe.scheduleAutoSyncWallpaperIfNeeded(inventory: inv)
             }
             Task { @MainActor in
-                probe.controlPanel?.update(probe: probe)
-                probe.menuPopover?.update(probe: probe)
+                probe.studioStore.syncFromProbe()
             }
         } else {
+            cb?(reply)
             onCompleted?(finishedMode, reply)
         }
     }

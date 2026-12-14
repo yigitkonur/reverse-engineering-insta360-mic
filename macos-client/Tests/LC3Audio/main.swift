@@ -1,3 +1,4 @@
+import CoreAudio
 import Foundation
 
 func expect(_ condition: @autoclosure () -> Bool, _ message: String) {
@@ -92,4 +93,102 @@ var threw = false
 do { _ = try TXSettingsCodec.planChange(group: .txCommon, data: common, field: "gain_db", value: "13") } catch { threw = true }
 expect(threw, "gain > 12 must reject")
 
-print("PASS: LC3 48kHz packet CRC/resync, WAVWriter, liblc3 decode, and 18-field TXSettingsCodec")
+// 5. Test atomic multi-field group batching (planMultiChange) and field-scoped readback (matchesTargets)
+let multiPlan = try TXSettingsCodec.planMultiChange(
+    group: .txCommon,
+    data: common,
+    changes: [("noise_reduction", "weak"), ("pure_vocals", "off"), ("tone", "bright")]
+)
+expect(multiPlan.proposed.count == 6, "multiPlan keeps full 6-byte tx_common payload")
+expect(multiPlan.proposed[0] == common[0] && multiPlan.proposed[1] == common[1] && multiPlan.proposed[2] == common[2], "unrelated bytes preserved")
+expect(multiPlan.proposed[3] == 1 && multiPlan.proposed[4] == 0 && multiPlan.proposed[5] == 2, "all 3 targets encoded atomically")
+expect(TXSettingsCodec.matchesTargets(data: multiPlan.proposed, targets: multiPlan.requestedTargets), "exact match passes field-scoped readback")
+
+var driftedOtherByte = multiPlan.proposed
+driftedOtherByte[0] = 1 // e.g., recording bit changed concurrently by hardware
+expect(TXSettingsCodec.matchesTargets(data: driftedOtherByte, targets: multiPlan.requestedTargets), "unrelated byte drift does not trigger false failure")
+
+var wrongTarget = multiPlan.proposed
+wrongTarget[3] = 2
+expect(!TXSettingsCodec.matchesTargets(data: wrongTarget, targets: multiPlan.requestedTargets), "mismatched target byte must fail verification")
+
+// 6. Test CoreAudio HAL privacy filter (excludes CADefaultDeviceAggregate, private/auto aggregates, dead/hidden devices; keeps BlackHole & real devices)
+expect(
+    AudioRouting.isExcludedInternalDevice(
+        uid: "CADefaultDeviceAggregate-50037-0",
+        name: "CADefaultDeviceAggregate-50037-0",
+        transportType: kAudioDeviceTransportTypeAggregate,
+        isPrivateAggregate: true,
+        isAlive: true,
+        isHidden: false
+    ),
+    "CADefaultDeviceAggregate private aggregate must be excluded"
+)
+expect(
+    AudioRouting.isExcludedInternalDevice(
+        uid: "CADefaultDeviceAggregate-999-1",
+        name: "CADefaultDeviceAggregate-999-1",
+        transportType: kAudioDeviceTransportTypeAutoAggregate,
+        isPrivateAggregate: false,
+        isAlive: true,
+        isHidden: false
+    ),
+    "Auto-aggregate device must be excluded"
+)
+expect(
+    AudioRouting.isExcludedInternalDevice(
+        uid: "SomeHiddenDevice",
+        name: "Hidden",
+        transportType: kAudioDeviceTransportTypeVirtual,
+        isPrivateAggregate: false,
+        isAlive: true,
+        isHidden: true
+    ),
+    "Hidden HAL device must be excluded"
+)
+expect(
+    AudioRouting.isExcludedInternalDevice(
+        uid: "DeadDevice",
+        name: "Disconnected",
+        transportType: kAudioDeviceTransportTypeBluetooth,
+        isPrivateAggregate: false,
+        isAlive: false,
+        isHidden: false
+    ),
+    "Non-alive HAL device must be excluded"
+)
+expect(
+    !AudioRouting.isExcludedInternalDevice(
+        uid: "BlackHole2ch_UID",
+        name: "BlackHole 2ch",
+        transportType: kAudioDeviceTransportTypeVirtual,
+        isPrivateAggregate: false,
+        isAlive: true,
+        isHidden: false
+    ),
+    "BlackHole 2ch virtual device must remain visible"
+)
+expect(
+    !AudioRouting.isExcludedInternalDevice(
+        uid: "UserStudioAggregate",
+        name: "My Multi-Output Device",
+        transportType: kAudioDeviceTransportTypeAggregate,
+        isPrivateAggregate: false,
+        isAlive: true,
+        isHidden: false
+    ),
+    "User-created public aggregate device must remain visible"
+)
+expect(
+    !AudioRouting.isExcludedInternalDevice(
+        uid: "F0-55-82-00-00-01:input",
+        name: "Insta360 Mic Pro TX",
+        transportType: kAudioDeviceTransportTypeBluetooth,
+        isPrivateAggregate: false,
+        isAlive: true,
+        isHidden: false
+    ),
+    "Mic Pro Bluetooth device must remain visible"
+)
+
+print("PASS: LC3 48kHz packet CRC/resync, WAVWriter, liblc3 decode, TXSettingsCodec batching, and CoreAudio HAL privacy filter")

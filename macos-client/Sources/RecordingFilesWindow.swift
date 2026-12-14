@@ -132,5 +132,5 @@ final class RecordingFilesWindow: NSObject,NSTableViewDataSource,NSTableViewDele
     @objc func showFile(){if let path=savedFile{NSWorkspace.shared.activateFileViewerSelecting([URL(fileURLWithPath:path)])}}
 }
 extension Probe {
-    @objc func showRecordingFiles(){Task { @MainActor in let panel = ensureStudioControlPanel(); menuPopover?.close(); panel.selectTab(2); panel.show() }}
+    @objc func showRecordingFiles(){Task { @MainActor in studioStore.requestOpenStudio(section: .recordings) }}
 }

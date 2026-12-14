@@ -21,13 +21,51 @@ struct SwiftUIRecordingsView: View {
         return filteredRecordings.first(where: { $0.id == selectedID })
     }
 
+    private var showingUSBUnavailableState: Bool {
+        store.recordingTransport == "usb" && !store.isUSBAvailable
+    }
+
     var body: some View {
         VStack(spacing: 0) {
-            controlsBar
-            Divider()
-
-            if filteredRecordings.isEmpty {
-                emptyState
+            if showingUSBUnavailableState {
+                ContentUnavailableView {
+                    Label("Mic Pro USB Not Connected", systemImage: "cable.connector.horizontal")
+                } description: {
+                    Text("Connect your Mic Pro via USB-C to browse and copy full 32-bit float WAV recordings. Mounted drives appear automatically.")
+                } actions: {
+                    Button("Choose Folder…") {
+                        store.chooseUSBDrivePanel()
+                    }
+                    if store.bluetoothConnected {
+                        Button("Switch to Bluetooth") {
+                            store.recordingTransport = "bluetooth"
+                            store.refreshRecordings()
+                        }
+                        .buttonStyle(.borderedProminent)
+                    }
+                }
+            } else if filteredRecordings.isEmpty {
+                if !store.recordingSearch.isEmpty {
+                    ContentUnavailableView.search(text: store.recordingSearch)
+                } else {
+                    ContentUnavailableView {
+                        Label("No Recordings Loaded", systemImage: "waveform.path.ecg.rectangle")
+                    } description: {
+                        Text(
+                            store.bluetoothConnected
+                                ? "Click Refresh to index Bluetooth OGG recordings from your Mic Pro, or plug in via USB-C for 32-bit float WAV files."
+                                : "Connect your Mic Pro over Bluetooth or plug it in via USB-C to browse on-device recordings."
+                        )
+                    } actions: {
+                        if store.primaryControlAvailable || store.isUSBAvailable {
+                            Button("Load Recordings") {
+                                store.refreshRecordings()
+                            }
+                            .buttonStyle(.borderedProminent)
+                            .disabled(store.recordingTransferActive)
+                        }
+                    }
+                }
             } else {
                 Table(of: RecordingRow.self, selection: $selectedID, sortOrder: $sortOrder) {
                     TableColumn("File Name", value: \.name) { row in
@@ -81,86 +119,64 @@ struct SwiftUIRecordingsView: View {
                 }
             }
 
-            Divider()
-            transferFooter
+            if store.recordingTransferActive || !store.recordings.isEmpty || store.lastExportedRecordingPath != nil {
+                Divider()
+                transferFooter
+            }
         }
         .navigationTitle("Recordings")
+        .searchable(text: $store.recordingSearch, placement: .toolbar, prompt: "Search recordings")
+        .toolbar {
+            ToolbarItem(placement: .principal) {
+                Picker("Source", selection: $store.recordingTransport) {
+                    Text("Auto").tag("auto")
+                    Text("Bluetooth").tag("bluetooth")
+                    Text(store.isUSBAvailable ? "USB" : "USB (Unplugged)").tag("usb")
+                }
+                .labelsHidden()
+                .pickerStyle(.segmented)
+                .frame(width: 260)
+                .disabled(store.recordingTransferActive)
+                .onChange(of: store.recordingTransport) { _, _ in
+                    store.refreshRecordings()
+                }
+            }
+
+            ToolbarItemGroup(placement: .primaryAction) {
+                Button {
+                    store.chooseUSBDrivePanel()
+                } label: {
+                    Label("Choose USB Folder", systemImage: "folder.badge.plus")
+                }
+                .help("Select a mounted Mic Pro USB folder")
+                .disabled(store.recordingTransferActive)
+
+                Button {
+                    store.refreshRecordings()
+                } label: {
+                    Label("Refresh", systemImage: "arrow.clockwise")
+                }
+                .help("Refresh recording list")
+                .disabled(store.recordingTransferActive || showingUSBUnavailableState || (!store.primaryControlAvailable && !store.isUSBAvailable))
+
+                Button {
+                    if let row = selectedRow {
+                        store.downloadRecording(row)
+                    }
+                } label: {
+                    Label("Export", systemImage: "square.and.arrow.down")
+                }
+                .buttonStyle(.borderedProminent)
+                .help("Export selected recording to Mac (original stays on Mic Pro)")
+                .disabled(selectedRow == nil || store.recordingTransferActive)
+            }
+        }
         .onAppear {
-            if store.usbVolumeName != nil && store.recordings.isEmpty && !store.recordingTransferActive {
+            if store.isUSBAvailable && store.recordings.isEmpty && !store.recordingTransferActive {
                 store.recordingTransport = "usb"
                 store.refreshRecordings()
             }
         }
-    }
-
-    private var controlsBar: some View {
-        HStack(spacing: 12) {
-            Picker("Source", selection: $store.recordingTransport) {
-                Text("Auto").tag("auto")
-                Text("Bluetooth (OGG)").tag("bluetooth")
-                Text("USB (WAV/OGG)").tag("usb")
-            }
-            .pickerStyle(.segmented)
-            .frame(maxWidth: 310)
-            .disabled(store.recordingTransferActive)
-            .onChange(of: store.recordingTransport) { _, _ in
-                store.refreshRecordings()
-            }
-
-            TextField("Filter filenames…", text: $store.recordingSearch)
-                .textFieldStyle(.roundedBorder)
-                .frame(maxWidth: 220)
-
-            Spacer()
-
-            Button("USB Drive…") {
-                store.chooseUSBDrivePanel()
-            }
-            .fixedSize()
-            .disabled(store.recordingTransferActive)
-
-            Button {
-                store.refreshRecordings()
-            } label: {
-                Label("Refresh", systemImage: "arrow.clockwise")
-            }
-            .buttonStyle(.borderedProminent)
-            .disabled(store.recordingTransferActive || (!store.primaryControlAvailable && store.usbVolumeName == nil && store.recordingTransport != "usb"))
-        }
-        .padding(.horizontal, 18)
-        .padding(.vertical, 10)
-        .background(.bar)
-    }
-
-    private var emptyState: some View {
-        VStack(spacing: 12) {
-            Spacer()
-            Image(systemName: "waveform.path.ecg.rectangle")
-                .font(.system(size: 42))
-                .foregroundStyle(.tertiary)
-            Text(store.recordings.isEmpty ? "No Recordings Loaded Yet" : "No Matching Filenames")
-                .font(.title3.weight(.semibold))
-            Text(
-                store.recordings.isEmpty
-                    ? "Click Refresh to index Bluetooth OGG recordings over Port 10, or plug in the transmitter via USB-C for full 32-bit float WAV files."
-                    : "Try clearing the search filter."
-            )
-            .font(.subheadline)
-            .foregroundStyle(.secondary)
-            .multilineTextAlignment(.center)
-            .frame(maxWidth: 420)
-
-            if store.recordings.isEmpty {
-                Button("Load Recordings") {
-                    store.refreshRecordings()
-                }
-                .buttonStyle(.borderedProminent)
-                .disabled(store.recordingTransferActive || (!store.primaryControlAvailable && store.usbVolumeName == nil && store.recordingTransport != "usb"))
-            }
-            Spacer()
-        }
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .padding()
     }
 
     private var transferFooter: some View {
@@ -169,17 +185,19 @@ struct SwiftUIRecordingsView: View {
                 VStack(alignment: .leading, spacing: 2) {
                     Text(store.recordingsSummary)
                         .font(.caption.weight(.semibold))
-                    Text(store.recordingsStatus)
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                        .lineLimit(2)
+                    if !store.recordingsStatus.isEmpty {
+                        Text(store.recordingsStatus)
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                            .lineLimit(1)
+                    }
                 }
 
                 Spacer()
 
                 if let autoDel = store.autoDeleteAfterTransfer {
                     Label(
-                        autoDel ? "Auto-Delete ON" : "Read-Only · Auto-Delete OFF",
+                        autoDel ? "Auto-Delete ON" : "Originals Preserved",
                         systemImage: autoDel ? "exclamationmark.triangle" : "lock.shield.fill"
                     )
                     .font(.caption2.weight(.medium))
@@ -202,17 +220,9 @@ struct SwiftUIRecordingsView: View {
                     }
                     .controlSize(.small)
                 }
-
-                Button("Export Selected") {
-                    if let row = selectedRow {
-                        store.downloadRecording(row)
-                    }
-                }
-                .buttonStyle(.borderedProminent)
-                .disabled(selectedRow == nil || store.recordingTransferActive)
             }
 
-            if store.recordingTransferActive || store.recordingTransferFraction > 0 {
+            if store.recordingTransferActive {
                 ProgressView(value: store.recordingTransferFraction)
                     .progressViewStyle(.linear)
                 if !store.recordingTransferMetrics.isEmpty {
@@ -223,7 +233,7 @@ struct SwiftUIRecordingsView: View {
             }
         }
         .padding(.horizontal, 18)
-        .padding(.vertical, 12)
-        .background(Color(nsColor: .controlBackgroundColor))
+        .padding(.vertical, 10)
+        .background(.bar)
     }
 }

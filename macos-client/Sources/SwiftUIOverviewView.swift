@@ -17,13 +17,13 @@ struct SwiftUIOverviewView: View {
             if store.linkNeedsReset {
                 Section {
                     HStack(spacing: 12) {
-                        Image(systemName: "exclamationmark.arrow.trianglehead.2.clockwise.rotate.90")
+                        Image(systemName: "exclamationmark.triangle.fill")
                             .font(.title3)
                             .foregroundStyle(.orange)
                         VStack(alignment: .leading, spacing: 2) {
-                            Text("Audio Link Needs Refresh")
+                            Text("Bluetooth Link Needs Refresh")
                                 .font(.subheadline.weight(.semibold))
-                            Text("The wireless command channel stopped responding. Refresh the Bluetooth connection to restore full microphone audio and controls.")
+                            Text("The wireless command channel stopped responding. Refresh the Bluetooth connection to restore microphone audio and controls.")
                                 .font(.caption)
                                 .foregroundStyle(.secondary)
                         }
@@ -44,6 +44,32 @@ struct SwiftUIOverviewView: View {
                 }
             }
 
+            if let errorText = store.inlineCommandError {
+                Section {
+                    HStack(spacing: 10) {
+                        Image(systemName: "exclamationmark.circle.fill")
+                            .foregroundStyle(.orange)
+                        Text(errorText)
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                        Spacer()
+                        if let retry = store.retryLastFailedCommand {
+                            Button("Retry") { retry() }
+                                .controlSize(.small)
+                        }
+                        Button {
+                            store.clearInlineCommandError()
+                        } label: {
+                            Image(systemName: "xmark")
+                                .font(.caption2)
+                        }
+                        .buttonStyle(.plain)
+                        .foregroundStyle(.secondary)
+                        .accessibilityLabel("Dismiss error")
+                    }
+                }
+            }
+
             if store.isMicActiveInOtherApp {
                 Section {
                     HStack(spacing: 10) {
@@ -52,7 +78,7 @@ struct SwiftUIOverviewView: View {
                         VStack(alignment: .leading, spacing: 2) {
                             Text("Microphone Active in \(store.activeMicClientSummary)")
                                 .font(.subheadline.weight(.medium))
-                            Text("Settings and E-Ink updates remain safe while you speak. Disruptive actions ask before pausing your live audio.")
+                            Text("Settings and E-Ink updates stay safe while you speak. Disruptive actions ask before pausing your live audio.")
                                 .font(.caption)
                                 .foregroundStyle(.secondary)
                         }
@@ -63,8 +89,11 @@ struct SwiftUIOverviewView: View {
 
             if store.bluetoothConnected && store.port10Authorized, let common = store.txCommon {
                 Section("Quick Controls") {
-                    LabeledContent("Input Gain") {
+                    LabeledContent {
                         HStack(spacing: 10) {
+                            if store.isFieldPending("gain_db") {
+                                ProgressView().controlSize(.mini)
+                            }
                             Text("\(common.gainDB >= 0 ? "+" : "")\(common.gainDB) dB")
                                 .font(.body.monospacedDigit().weight(.medium))
                                 .frame(width: 56, alignment: .trailing)
@@ -81,35 +110,61 @@ struct SwiftUIOverviewView: View {
                                 in: -12...12
                             )
                             .labelsHidden()
-                            .disabled(!canInteractTX)
+                            .disabled(!canInteractTX || store.isFieldPending("gain_db"))
                         }
+                    } label: {
+                        Text("Input Gain")
                     }
 
-                    Picker("Noise Canceling", selection: Binding(
-                        get: { common.noiseReduction },
-                        set: { val in
-                            guard val != common.noiseReduction else { return }
-                            store.setTXSetting(group: .txCommon, field: "noise_reduction", value: val)
+                    LabeledContent {
+                        HStack(spacing: 8) {
+                            if store.isFieldPending("noise_reduction") {
+                                ProgressView().controlSize(.mini)
+                            }
+                            Picker("Noise Canceling", selection: Binding(
+                                get: { common.noiseReduction },
+                                set: { val in
+                                    guard val != common.noiseReduction else { return }
+                                    store.setTXSetting(group: .txCommon, field: "noise_reduction", value: val)
+                                }
+                            )) {
+                                Text("Off").tag("off")
+                                Text("Low").tag("weak")
+                                Text("High").tag("strong")
+                            }
+                            .labelsHidden()
+                            .pickerStyle(.segmented)
+                            .frame(width: 210)
+                            .disabled(!canInteractTX || store.isSuperPointingActive || store.isFieldPending("noise_reduction"))
                         }
-                    )) {
-                        Text("Off").tag("off")
-                        Text("Low").tag("weak")
-                        Text("High").tag("strong")
+                    } label: {
+                        Text("Noise Canceling")
                     }
-                    .pickerStyle(.segmented)
-                    .disabled(!canInteractTX || store.isSuperPointingActive)
 
-                    LabeledContent("Sound Profile") {
+                    LabeledContent("Voice Profile") {
                         HStack(spacing: 6) {
                             ForEach(AudioProfilePreset.all) { preset in
-                                Button {
-                                    store.applyAudioPreset(preset)
-                                } label: {
-                                    Text(shortPresetName(preset))
+                                let isActive = store.activeProfileID == preset.id
+                                let isPending = store.pendingProfileID == preset.id
+                                Group {
+                                    if isActive {
+                                        Button {
+                                            store.applyAudioPreset(preset)
+                                        } label: {
+                                            profileLabel(preset: preset, active: true, pending: isPending)
+                                        }
+                                        .buttonStyle(.borderedProminent)
+                                    } else {
+                                        Button {
+                                            store.applyAudioPreset(preset)
+                                        } label: {
+                                            profileLabel(preset: preset, active: false, pending: isPending)
+                                        }
+                                        .buttonStyle(.bordered)
+                                    }
                                 }
-                                .buttonStyle(.bordered)
                                 .controlSize(.small)
-                                .disabled(!canInteractTX)
+                                .disabled(!canInteractTX || store.pendingProfileID != nil)
                                 .help(preset.subtitle)
                             }
                         }
@@ -118,29 +173,33 @@ struct SwiftUIOverviewView: View {
             }
 
             Section("Audio Routing") {
-                LabeledContent("Mac Input") {
-                    FullWidthAudioMenuPicker(
-                        label: "Mac Input",
-                        selectedID: store.selectedInputUID,
-                        options: store.inputDevices.map { AudioMenuOption(id: $0.uid, title: $0.name) },
-                        disabled: store.busy
-                    ) { uid in
+                Picker("Mac Input", selection: Binding(
+                    get: { store.selectedInputUID },
+                    set: { uid in
+                        guard !uid.isEmpty, uid != store.selectedInputUID else { return }
                         store.selectSystemAudio(uid: uid, direction: .input)
                     }
-                    .frame(maxWidth: 320)
+                )) {
+                    ForEach(store.inputDevices) { dev in
+                        Text(dev.name).tag(dev.uid)
+                    }
                 }
+                .pickerStyle(.menu)
+                .disabled(store.busy || store.inputDevices.isEmpty)
 
-                LabeledContent("Mac Output") {
-                    FullWidthAudioMenuPicker(
-                        label: "Mac Output",
-                        selectedID: store.selectedOutputUID,
-                        options: store.outputDevices.map { AudioMenuOption(id: $0.uid, title: $0.name) },
-                        disabled: store.busy
-                    ) { uid in
+                Picker("Mac Output", selection: Binding(
+                    get: { store.selectedOutputUID },
+                    set: { uid in
+                        guard !uid.isEmpty, uid != store.selectedOutputUID else { return }
                         store.selectSystemAudio(uid: uid, direction: .output)
                     }
-                    .frame(maxWidth: 320)
+                )) {
+                    ForEach(store.outputDevices) { dev in
+                        Text(dev.name).tag(dev.uid)
+                    }
                 }
+                .pickerStyle(.menu)
+                .disabled(store.busy || store.outputDevices.isEmpty)
             }
 
             Section {
@@ -169,23 +228,24 @@ struct SwiftUIOverviewView: View {
                                 Text("4×").tag(4)
                                 Text("6×").tag(6)
                             }
+                            .labelsHidden()
                             .pickerStyle(.segmented)
                             .controlSize(.small)
-                            .frame(width: 140)
+                            .frame(width: 136)
                         }
 
                         Divider()
 
                         HStack(spacing: 10) {
                             Button {
-                                store.toggleBluetoothConnection()
+                                store.toggleBluetoothConnection(from: .studio)
                             } label: {
                                 Label(store.bluetoothConnected ? "Disconnect Bluetooth" : "Connect Bluetooth", systemImage: "bolt.horizontal.circle")
                             }
                             .disabled(store.busy || store.handoffSuppressed || (!store.bluetoothConnected && store.usbVolumeName != nil))
 
                             Button {
-                                store.toggleDeviceHandoff()
+                                store.toggleDeviceHandoff(from: .studio)
                             } label: {
                                 Label(store.handoffSuppressed ? "Return to Mac" : "Switch to Phone", systemImage: "iphone")
                             }
@@ -201,12 +261,25 @@ struct SwiftUIOverviewView: View {
                             }
                         }
                     }
-                    .padding(.top, 8)
+                    .padding(.vertical, 4)
                 }
+                .disclosureGroupStyle(WholeRowDisclosureGroupStyle())
             }
         }
         .formStyle(.grouped)
         .navigationTitle("Overview")
+    }
+
+    private func profileLabel(preset: AudioProfilePreset, active: Bool, pending: Bool) -> some View {
+        HStack(spacing: 4) {
+            if pending {
+                ProgressView().controlSize(.mini)
+            } else if active {
+                Image(systemName: "checkmark")
+                    .font(.caption2.weight(.bold))
+            }
+            Text(preset.name)
+        }
     }
 
     private var heroHeader: some View {
@@ -230,12 +303,14 @@ struct SwiftUIOverviewView: View {
                 HStack(alignment: .firstTextBaseline, spacing: 8) {
                     Text("Insta360 Mic Pro")
                         .font(.title2.weight(.semibold))
-                    Text(store.serialSuffix)
-                        .font(.caption.monospaced())
-                        .foregroundStyle(.secondary)
-                        .padding(.horizontal, 7)
-                        .padding(.vertical, 2)
-                        .background(.quaternary, in: Capsule())
+                    if !store.serialSuffix.isEmpty {
+                        Text(store.serialSuffix)
+                            .font(.caption.monospaced())
+                            .foregroundStyle(.secondary)
+                            .padding(.horizontal, 7)
+                            .padding(.vertical, 2)
+                            .background(.quaternary, in: Capsule())
+                    }
                 }
 
                 HStack(spacing: 8) {
@@ -244,31 +319,54 @@ struct SwiftUIOverviewView: View {
                         .frame(width: 8, height: 8)
                     Text(heroStatusSummary)
                         .font(.subheadline.weight(.medium))
-                        .foregroundStyle(store.txCommon?.mute == true && store.bluetoothConnected ? Color.red : Color.secondary)
+                        .foregroundStyle(heroStatusTextColor)
                 }
 
-                // Direct quick actions right inside the hero header
                 HStack(spacing: 8) {
                     if store.bluetoothConnected, store.port10Authorized, let common = store.txCommon {
-                        Button {
-                            store.setTXSetting(group: .txCommon, field: "mute", value: common.mute ? "off" : "on")
-                        } label: {
-                            Label(common.mute ? "Muted" : "Mute", systemImage: common.mute ? "mic.slash.fill" : "mic.fill")
+                        let mutePending = store.isFieldPending("mute")
+                        Toggle(isOn: Binding(
+                            get: { common.mute },
+                            set: { val in
+                                guard val != common.mute else { return }
+                                store.setTXSetting(group: .txCommon, field: "mute", value: val ? "on" : "off")
+                            }
+                        )) {
+                            HStack(spacing: 5) {
+                                if mutePending {
+                                    ProgressView().controlSize(.mini)
+                                } else {
+                                    Image(systemName: common.mute ? "mic.slash.fill" : "mic.fill")
+                                }
+                                Text(common.mute ? "Muted" : "Mute")
+                            }
                         }
-                        .buttonStyle(.borderedProminent)
+                        .toggleStyle(.button)
                         .tint(common.mute ? .red : .accentColor)
                         .controlSize(.small)
-                        .disabled(!canInteractTX)
+                        .disabled(!canInteractTX || mutePending)
 
-                        Button {
-                            store.setTXSetting(group: .txCommon, field: "recording", value: common.recording ? "off" : "on")
-                        } label: {
-                            Label(common.recording ? "Recording" : "Record Backup", systemImage: common.recording ? "record.circle.fill" : "record.circle")
+                        let recPending = store.isFieldPending("recording")
+                        Toggle(isOn: Binding(
+                            get: { common.recording },
+                            set: { val in
+                                guard val != common.recording else { return }
+                                store.setTXSetting(group: .txCommon, field: "recording", value: val ? "on" : "off")
+                            }
+                        )) {
+                            HStack(spacing: 5) {
+                                if recPending {
+                                    ProgressView().controlSize(.mini)
+                                } else {
+                                    Image(systemName: common.recording ? "record.circle.fill" : "record.circle")
+                                }
+                                Text(common.recording ? "Recording" : "Record Backup")
+                            }
                         }
-                        .buttonStyle(.bordered)
-                        .tint(common.recording ? .red : nil)
+                        .toggleStyle(.button)
+                        .tint(common.recording ? .red : .accentColor)
                         .controlSize(.small)
-                        .disabled(!canInteractTX)
+                        .disabled(!canInteractTX || recPending)
                     } else if !store.bluetoothConnected, store.usbVolumeName != nil {
                         Button {
                             store.recordingTransport = "usb"
@@ -282,9 +380,9 @@ struct SwiftUIOverviewView: View {
                     } else if !store.bluetoothConnected {
                         Button(store.handoffSuppressed ? "Return to Mac" : "Connect Microphone") {
                             if store.handoffSuppressed {
-                                store.toggleDeviceHandoff()
+                                store.toggleDeviceHandoff(from: .studio)
                             } else {
-                                store.toggleBluetoothConnection()
+                                store.toggleBluetoothConnection(from: .studio)
                             }
                         }
                         .buttonStyle(.borderedProminent)
@@ -318,7 +416,7 @@ struct SwiftUIOverviewView: View {
 
     private var heroStatusColor: Color {
         if store.bluetoothConnected {
-            if store.txCommon?.mute == true { return .red }
+            if store.txCommon?.mute == true || store.internalRecording { return .red }
             if store.lc3Active { return .blue }
             if store.isMicActiveInOtherApp { return .orange }
             return .green
@@ -327,11 +425,20 @@ struct SwiftUIOverviewView: View {
         return .secondary.opacity(0.45)
     }
 
+    private var heroStatusTextColor: Color {
+        if store.bluetoothConnected && (store.txCommon?.mute == true || store.internalRecording) {
+            return .red
+        }
+        return .secondary
+    }
+
     private var heroStatusSummary: String {
         if store.bluetoothConnected {
             var parts: [String] = []
             if store.txCommon?.mute == true {
                 parts.append("Microphone Muted")
+            } else if store.internalRecording {
+                parts.append("Recording on Device")
             } else if store.lc3Active {
                 parts.append("48 kHz HD Audio Active")
             } else {
@@ -340,24 +447,11 @@ struct SwiftUIOverviewView: View {
             if let batt = store.batteryPercent {
                 parts.append(store.powerConnected ? "Charging \(batt)%" : "\(batt)% Battery")
             }
-            if store.internalRecording {
-                parts.append("Recording Backup")
-            }
             return parts.joined(separator: " · ")
         }
         if let usb = store.usbVolumeName {
             return "USB-C Drive Mounted (\(usb)) · Wireless audio paused while plugged in"
         }
         return store.handoffSuppressed ? "Paused for Phone Use" : "Disconnected"
-    }
-
-    private func shortPresetName(_ preset: AudioProfilePreset) -> String {
-        switch preset.id {
-        case "studio_bright": return "Studio"
-        case "noisy_cafe": return "Noisy Room"
-        case "podcast_natural": return "Podcast"
-        case "field_32bit": return "32-Bit Field"
-        default: return preset.name
-        }
     }
 }

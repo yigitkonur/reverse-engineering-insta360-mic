@@ -12,8 +12,6 @@ let notifyID = CBUUID(string: "e49a28e1-f69a-11e8-8eb2-f2801f1b9fd1")
 class Probe: NSObject, NSApplicationDelegate, CBCentralManagerDelegate, CBPeripheralDelegate, NSMenuDelegate, IOBluetoothRFCOMMChannelDelegate {
     var central: CBCentralManager!
     var discoveryObserver: DiscoveryObserver?
-    var menuPopover: MenuPopover?
-    var statusItem: NSStatusItem!
     var peripheral: CBPeripheral?
     var writer: CBCharacteristic?
     var receiver: CBCharacteristic?
@@ -34,6 +32,12 @@ class Probe: NSObject, NSApplicationDelegate, CBCentralManagerDelegate, CBPeriph
     var lastTelemetryAttempt = Date.distantPast
     var telemetryError: String?
     var consecutiveTelemetryTimeouts = 0
+    var userCommandLaneBusy = false
+    let commandLane = DeviceCommandLane()
+    @MainActor lazy var studioStore = MicProStore(probe: self)
+    @MainActor var studioWindowVisible = false
+    @MainActor var settingsWindowVisible = false
+    @MainActor var menuBarExtraVisible = false
     private var signalSources: [DispatchSourceSignal] = []
     var latestCommon: Data?
     var latestMore: Data?
@@ -65,7 +69,6 @@ class Probe: NSObject, NSApplicationDelegate, CBCentralManagerDelegate, CBPeriph
     var usbVolumeCheckedAt = Date.distantPast
     var cachedUSBVolumes = [USBRecordingStore]()
     var recordingFilesWindow: RecordingFilesWindow?
-    var controlPanel: ControlPanel?
     var panelShortcut: PanelShortcut?
     var edgeDock: EdgeDock?
     var meetingModeSession: PortableMeetingModeSession?
@@ -124,8 +127,7 @@ class Probe: NSObject, NSApplicationDelegate, CBCentralManagerDelegate, CBPeriph
     func applicationDidFinishLaunching(_ notification: Notification) {
         installCleanExitSignalHandlers()
         for name in ["logs","backups","recordings"] {try? FileManager.default.createDirectory(at:DeviceConfig.dataDirectory.appendingPathComponent(name),withIntermediateDirectories:true,attributes:[.posixPermissions:0o700])}
-        setupAudioMenu()
-        codexQuota.didUpdate = { [weak self] in guard let self=self else{return};Task { @MainActor in self.controlPanel?.update(probe:self);self.menuPopover?.update(probe:self) } };codexQuota.refresh()
+        codexQuota.didUpdate = { [weak self] in guard let self=self else{return};Task { @MainActor in self.studioStore.syncFromProbe() } };codexQuota.refresh()
         panelShortcut=PanelShortcut();panelShortcut?.onToggle = { [weak self] in self?.toggleControlPanel() }
         if let error=panelShortcut?.error { log(error) }
         DispatchQueue.main.async { [weak self] in guard let self=self else{return};self.edgeDock=EdgeDock(probe:self) }
@@ -184,7 +186,7 @@ class Probe: NSObject, NSApplicationDelegate, CBCentralManagerDelegate, CBPeriph
                 self.interactiveTest?.holdMode.state = .off; self.interactiveTest?.previewMode()
                 self.interactiveTest?.detail.stringValue = "Candidate port 11: connect and listen only; no settings commands sent. Re-enable voice input before clicking Start."
             }
-            if action.trimmingCharacters(in: .whitespacesAndNewlines) == "show-menu-popover" { Task { @MainActor in self.toggleMenuPopover() } }
+            if action.trimmingCharacters(in: .whitespacesAndNewlines) == "show-menu-popover" { Task { @MainActor in self.openMenuBarExtraProgrammatically() } }
             if action.trimmingCharacters(in: .whitespacesAndNewlines) == "show-control-panel" { self.showControlPanel() }
             if action.trimmingCharacters(in: .whitespacesAndNewlines) == "show-wallpaper-library" { self.chooseWallpaperImage() }
             if action.trimmingCharacters(in: .whitespacesAndNewlines) == "interactive-test" { self.showInteractiveTest() }
@@ -615,15 +617,63 @@ class Probe: NSObject, NSApplicationDelegate, CBCentralManagerDelegate, CBPeriph
         }
     }
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { false }
-    func setupAudioMenu() {
-        statusItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
-        statusItem.button?.title = "Mic"
-        statusItem.button?.image = NSImage(systemSymbolName: "mic", accessibilityDescription: "Mic Pro Audio Routing")
-        statusItem.button?.imagePosition = .imageLeading
-        statusItem.button?.toolTip = "Select microphone input and headphone output independently"
-        let menu = NSMenu(); menu.autoenablesItems = false; menu.delegate = self; statusItem.menu = nil
-        statusItem.button?.target=self;statusItem.button?.action=#selector(toggleMenuPopover)
-        statusItem.button?.sendAction(on:[.leftMouseUp,.rightMouseUp])
+    @MainActor
+    func studioWindowDidAppear() {
+        studioWindowVisible = true
+        UserDefaults.standard.set(true, forKey: "sidebarWasVisible")
+        studioStore.syncFromProbe()
+    }
+    @MainActor
+    func studioWindowDidDisappear() {
+        studioWindowVisible = false
+        UserDefaults.standard.set(false, forKey: "sidebarWasVisible")
+        restoreAccessoryPolicyIfNoNormalWindows()
+    }
+    @MainActor
+    func settingsWindowDidAppear() {
+        settingsWindowVisible = true
+    }
+    @MainActor
+    func settingsWindowDidDisappear() {
+        settingsWindowVisible = false
+        restoreAccessoryPolicyIfNoNormalWindows()
+    }
+    @MainActor
+    func restoreAccessoryPolicyIfNoNormalWindows() {
+        Task { @MainActor in
+            try? await Task.sleep(nanoseconds: 120_000_000)
+            let hasVisibleNormal = NSApp.windows.contains { win in
+                win.isVisible && win.level == .normal && win.canBecomeKey
+            }
+            if !hasVisibleNormal && !studioWindowVisible && !settingsWindowVisible {
+                NSApp.setActivationPolicy(.accessory)
+            }
+        }
+    }
+    @MainActor
+    private static func findStatusBarButton(in view: NSView) -> NSStatusBarButton? {
+        if let btn = view as? NSStatusBarButton { return btn }
+        for sub in view.subviews {
+            if let found = findStatusBarButton(in: sub) { return found }
+        }
+        return nil
+    }
+    @MainActor
+    func openMenuBarExtraProgrammatically() {
+        for win in NSApp.windows {
+            if let root = win.contentView, let btn = Self.findStatusBarButton(in: root) {
+                NSApp.activate()
+                if let action = btn.action {
+                    btn.sendAction(action, to: btn.target)
+                } else {
+                    btn.performClick(nil)
+                }
+                return
+            }
+        }
+        let desc = NSApp.windows.map { "\(type(of: $0))(lvl=\($0.level.rawValue),vis=\($0.isVisible))" }.joined(separator: ", ")
+        log("openMenuBarExtraProgrammatically: no NSStatusBarButton found in windows: \(desc)")
+        studioStore.requestOpenStudio(section: nil)
     }
     func requestFreshBattery() {
         guard !batteryReadPending, Date().timeIntervalSince(batteryReadStarted) > 4 else { return }
@@ -673,7 +723,6 @@ class Probe: NSObject, NSApplicationDelegate, CBCentralManagerDelegate, CBPeriph
         if batteryLevel != previous, let level = batteryLevel { log("Battery updated: \(level)%, source=\(batterySource ?? "Unknown")") }
     }
     func menuNeedsUpdate(_ menu: NSMenu) {
-        guard menu === statusItem.menu else { return }
         buildCompactMenu(menu)
     }
     @objc func openBluetoothSettings() {
@@ -801,8 +850,3 @@ class Probe: NSObject, NSApplicationDelegate, CBCentralManagerDelegate, CBPeriph
     @objc func quitApp() { NSApp.terminate(nil) }
 
 }
-let app = NSApplication.shared
-let delegate = Probe()
-app.delegate = delegate
-app.setActivationPolicy(.accessory)
-app.run()

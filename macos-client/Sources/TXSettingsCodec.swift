@@ -84,4 +84,58 @@ enum TXSettingsCodec {
         _ = try decode(group: group, data: proposed)
         return (def.1, decodedBefore[normField] ?? "", afterSemantic, proposed)
     }
+
+    struct MultiChangePlan {
+        let proposed: Data
+        let changedFields: [(field: String, before: Any, after: Any)]
+        let requestedTargets: [(field: String, expectedByte: UInt8, offset: Int)]
+    }
+
+    /// Plans an atomic whole-group mutation across one or more fields in the same register group (0x1000 or 0x1012).
+    static func planMultiChange(group: Group, data: Data, changes: [(String, String)]) throws -> MultiChangePlan {
+        let decodedBefore = try decode(group: group, data: data)
+        let defs = group == .txCommon ? commonFields : moreFields
+        var proposed = data
+        var changed: [(String, Any, Any)] = []
+        var targets: [(String, UInt8, Int)] = []
+
+        for (rawField, rawValue) in changes {
+            let normField = normalize(rawField)
+            guard let def = defs.first(where: { $0.0 == normField }) else {
+                throw ProtocolError.invalidSettings
+            }
+            let encodedByte: UInt8
+            let afterSemantic: Any
+            if let choices = def.2 {
+                let normVal = normalize(rawValue)
+                guard let idx = choices.firstIndex(of: normVal) else { throw ProtocolError.invalidSettings }
+                encodedByte = UInt8(idx)
+                afterSemantic = normVal
+            } else {
+                guard let gain = Int(rawValue.trimmingCharacters(in: .whitespacesAndNewlines)), (-12...12).contains(gain) else {
+                    throw ProtocolError.invalidSettings
+                }
+                encodedByte = UInt8(bitPattern: Int8(gain))
+                afterSemantic = gain
+            }
+            targets.append((normField, encodedByte, def.1))
+            if proposed[def.1] != encodedByte {
+                proposed[def.1] = encodedByte
+                changed.append((normField, decodedBefore[normField] ?? "", afterSemantic))
+            }
+        }
+        _ = try decode(group: group, data: proposed)
+        return MultiChangePlan(proposed: proposed, changedFields: changed, requestedTargets: targets)
+    }
+
+    /// Field-scoped postflight verification: confirms every requested field reached its target byte,
+    /// without false-failing when firmware adjusts a separate coupled register byte.
+    static func matchesTargets(data: Data, targets: [(field: String, expectedByte: UInt8, offset: Int)]) -> Bool {
+        for target in targets {
+            guard target.offset < data.count, data[target.offset] == target.expectedByte else {
+                return false
+            }
+        }
+        return true
+    }
 }

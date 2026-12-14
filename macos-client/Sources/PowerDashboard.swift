@@ -47,7 +47,7 @@ extension Probe {
         }
     }
     func pollRecordingIfNeeded(force: Bool = false) {
-        guard !handoffSuppressed, !deviceTransactionBusy,
+        guard !handoffSuppressed, !deviceTransactionBusy, !userCommandLaneBusy,
               Date().timeIntervalSince(lastTelemetryAttempt) >= (force ? 5 : 30), primaryControlAvailable,
               !bluetoothOperation, pulseWorkflow == nil, serialPulse == nil, settingsPhase == nil, pending.isEmpty,
               peripheral == nil, central?.isScanning != true else { return }
@@ -135,16 +135,15 @@ extension Probe {
         guard Date().timeIntervalSince(lastPowerUIAt) >= 1 else { return }; lastPowerUIAt = Date()
         updateStatusTitle()
         recordingFilesWindow?.tick()
-        let studioOrPopoverVisible = MainActor.assumeIsolated { controlPanel?.window.isVisible == true || menuPopover?.popover.isShown == true }
-        guard force || studioOrPopoverVisible || powerWindow?.window.isVisible == true else{return}
+        let studioOrPopoverVisible = MainActor.assumeIsolated { studioWindowVisible || menuBarExtraVisible }
+        guard force || studioOrPopoverVisible || powerWindow?.window.isVisible == true else { return }
         let text = powerStrings()
         powerMenuLabels["battery"]?.title = text.battery
         powerMenuLabels["read"]?.title = text.read
         powerMenuLabels["activity"]?.title = text.activity
         powerMenuLabels["recording"]?.title = text.recording
         Task { @MainActor in
-            controlPanel?.update(probe:self)
-            menuPopover?.update(probe:self)
+            self.studioStore.syncFromProbe()
         }
         guard let dashboard = powerWindow, dashboard.window.isVisible else { return }
         loadPowerHistory()
