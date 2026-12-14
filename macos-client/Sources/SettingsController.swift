@@ -16,7 +16,12 @@ final class Port10DirectSession: NSObject, IOBluetoothRFCOMMChannelDelegate {
     private var waitTimeout: TimeInterval = 60
     private var pending: (UInt16, UInt16)?
     private var messageID: UInt16 = 0x900
-    private var stage = "idle"
+    private(set) var stage = "idle"
+    private(set) var statusMessage = ""
+    private(set) var lastRecAttrsData: Data?
+
+    var onStateChange: ((String, String) -> Void)?
+    var onCompleted: ((Mode, [String: Any]) -> Void)?
 
     private var identity: Data?
     private var commonData: Data?
@@ -35,23 +40,24 @@ final class Port10DirectSession: NSObject, IOBluetoothRFCOMMChannelDelegate {
     private var setSent = false
 
     var active: Bool { mode != .idle }
+    var waitingForPowerButton: Bool { stage == "waiting_button" }
 
     init(probe: Probe) {
         self.probe = probe
         super.init()
     }
 
-    func startAuthorize(id: String, timeout: TimeInterval = 90) {
+    func startAuthorize(id: String?, timeout: TimeInterval = 90) {
         waitTimeout = max(10, min(180, timeout))
         start(id: id, mode: .authorize)
     }
 
-    func startSettingsGet(id: String) {
+    func startSettingsGet(id: String?) {
         waitTimeout = 15
         start(id: id, mode: .settingsGet)
     }
 
-    func startSettingsSet(id: String, group: TXSettingsCodec.Group, field: String, value: String) {
+    func startSettingsSet(id: String?, group: TXSettingsCodec.Group, field: String, value: String) {
         self.setGroup = group
         self.setField = field
         self.setValue = value
@@ -59,18 +65,35 @@ final class Port10DirectSession: NSObject, IOBluetoothRFCOMMChannelDelegate {
         start(id: id, mode: .settingsSet)
     }
 
-    private func start(id: String, mode: Mode) {
+    func cancel() {
+        guard active else { return }
+        finish(error: "cancelled_by_user")
+    }
+
+    private func setStage(_ newStage: String, _ message: String) {
+        stage = newStage
+        statusMessage = message
+        onStateChange?(newStage, message)
+    }
+
+    private func start(id: String?, mode: Mode) {
         guard let probe = probe else { return }
         guard !active, !probe.deviceTransactionBusy else {
-            probe.agentReply(id, ["ok": false, "error": "busy"])
+            let reply: [String: Any] = ["ok": false, "error": "busy"]
+            if let id = id { probe.agentReply(id, reply) }
+            onCompleted?(mode, reply)
             return
         }
         guard !probe.handoffSuppressed else {
-            probe.agentReply(id, ["ok": false, "error": "handed_off; return-to-mac required"])
+            let reply: [String: Any] = ["ok": false, "error": "handed_off; return-to-mac required"]
+            if let id = id { probe.agentReply(id, reply) }
+            onCompleted?(mode, reply)
             return
         }
         guard let device = SystemBattery.device(), device.isConnected(), probe.primaryControlAvailable else {
-            probe.agentReply(id, ["ok": false, "error": "port10_control_unavailable"])
+            let reply: [String: Any] = ["ok": false, "error": "port10_control_unavailable"]
+            if let id = id { probe.agentReply(id, reply) }
+            onCompleted?(mode, reply)
             return
         }
         self.requestID = id
@@ -86,7 +109,7 @@ final class Port10DirectSession: NSObject, IOBluetoothRFCOMMChannelDelegate {
         self.baselineGroupBytes = nil
         self.proposedGroupBytes = nil
         self.setSent = false
-        self.stage = "opening"
+        setStage("opening", "Opening RFCOMM Port 10 control channel…")
 
         probe.log("Port 10 direct session starting (\(mode))")
         var ch: IOBluetoothRFCOMMChannel?
@@ -157,7 +180,7 @@ final class Port10DirectSession: NSObject, IOBluetoothRFCOMMChannelDelegate {
         guard frame.sequence >> 14 == 0 else { return }
         if frame.command == 0x100E && stage == "waiting_button", let id = identity {
             probe?.log("Port 10: received 0x100E physical power-button confirmation!")
-            stage = "auth_recheck"
+            setStage("auth_recheck", "Power button confirmed! Reading full 18 settings…")
             send(0x100D, body: id)
             return
         }
@@ -181,7 +204,7 @@ final class Port10DirectSession: NSObject, IOBluetoothRFCOMMChannelDelegate {
             guard status == 0, body.count == 33, body.prefix(32) == identity else { finish(error: "invalid_auth_response"); return }
             if body[32] == 1 {
                 if mode == .authorize && stage == "auth" {
-                    stage = "waiting_button"
+                    setStage("waiting_button", "Press the physical Power button on your Mic Pro TX once to authorize…")
                     probe?.log("Port 10: waiting for single physical power-button press on TX...")
                     return
                 }
@@ -192,10 +215,10 @@ final class Port10DirectSession: NSObject, IOBluetoothRFCOMMChannelDelegate {
             probe?.authorized = true
             probe?.identity = id
             if mode == .settingsSet, let grp = setGroup {
-                stage = "set_baseline"
+                setStage("set_baseline", "Reading preflight baseline for \(grp.rawValue)…")
                 send(0x1014, body: groupQueryBody(grp, id: id))
             } else {
-                stage = "common"
+                setStage("common", "Reading TX Common & TX More settings…")
                 send(0x1014, body: groupQueryBody(.txCommon, id: id))
             }
 
@@ -224,6 +247,7 @@ final class Port10DirectSession: NSObject, IOBluetoothRFCOMMChannelDelegate {
             if status == 0, let id = identity, body.count == 55, body.prefix(32) == id,
                little16(body, 32) == 0x1017, body.suffix(3) == Data([0, 0, 0]) {
                 recAttrsData = Data(body[34..<52])
+                lastRecAttrsData = recAttrsData
             }
             stage = "battery"
             send(0x1005, body: Data())
@@ -302,7 +326,7 @@ final class Port10DirectSession: NSObject, IOBluetoothRFCOMMChannelDelegate {
         timer = nil
         let finishedMode = mode
         mode = .idle
-        stage = "idle"
+        setStage("idle", error == nil ? "Complete" : "Error: \(error!)")
         if let ch = channel {
             _ = ch.close()
             channel = nil
@@ -344,6 +368,15 @@ final class Port10DirectSession: NSObject, IOBluetoothRFCOMMChannelDelegate {
         if let id = id {
             probe?.agentReply(id, reply)
         }
-        probe?.refreshBatteryDisplay()
+        if let probe = probe {
+            probe.refreshBatteryDisplay()
+            onCompleted?(finishedMode, reply)
+            Task { @MainActor in
+                probe.controlPanel?.update(probe: probe)
+                probe.menuPopover?.update(probe: probe)
+            }
+        } else {
+            onCompleted?(finishedMode, reply)
+        }
     }
 }

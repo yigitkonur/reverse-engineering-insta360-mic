@@ -209,7 +209,8 @@ final class EdgeDock: NSObject, NSMenuDelegate {
     @objc func resetPosition(){UserDefaults.standard.removeObject(forKey:"edgeDockPosition");UserDefaults.standard.removeObject(forKey:"edgeDockDisplay");place()}
     @objc private func switchMeetingMode(){probe?.switchToPortableMeetingMode()}
     private func tick(){
-        guard enabled,probe?.controlPanel?.window.isVisible != true else{hideAll();if enabled{scheduleTracking(active:false)};return};if menuTracking>0 || Date().timeIntervalSince(lastDrag)<0.25 {return}
+        let panelVisible = MainActor.assumeIsolated { probe?.controlPanel?.window.isVisible == true }
+        guard enabled, !panelVisible else{hideAll();if enabled{scheduleTracking(active:false)};return};if menuTracking>0 || Date().timeIntervalSince(lastDrag)<0.25 {return}
         let point=NSEvent.mouseLocation,inWake=handle.frame.insetBy(dx:-14,dy:-10).intersection(screen?.visibleFrame ?? handle.frame).contains(point)
         let inRail=rail.isVisible && rail.frame.insetBy(dx:-6,dy:-6).contains(point),inCard=card.isVisible && card.frame.insetBy(dx:-12,dy:-8).contains(point)
         let inCorridor=card.isVisible && NSRect(x:card.frame.maxX,y:card.frame.minY,width:rail.frame.minX-card.frame.maxX,height:card.frame.height).contains(point)
@@ -263,6 +264,6 @@ extension Probe {
         case .connect:dockConnectRequested=true;returnDeviceToMac(id:nil);edgeDock?.refresh()
         }
     }
-    @objc func showDevicePanel(){showControlPanel();controlPanel?.selectTab(1)}
-    @objc func showCodexPanel(){showControlPanel();controlPanel?.selectTab(3)}
+    @objc func showDevicePanel(){Task { @MainActor in let panel = ensureStudioControlPanel(); menuPopover?.close(); panel.selectTab(1); panel.show() }}
+    @objc func showCodexPanel(){Task { @MainActor in let panel = ensureStudioControlPanel(); menuPopover?.close(); panel.selectTab(3); panel.show() }}
 }

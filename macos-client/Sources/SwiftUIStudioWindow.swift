@@ -1,0 +1,139 @@
+import SwiftUI
+
+struct MicProStudioRootView: View {
+    @Bindable var store: MicProStore
+
+    var body: some View {
+        NavigationSplitView {
+            sidebar
+        } detail: {
+            VStack(spacing: 0) {
+                if let banner = store.statusBanner {
+                    bannerBar(text: banner, isError: store.statusIsError)
+                }
+                detailContent
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+            }
+        }
+        .frame(minWidth: 920, idealWidth: 1080, minHeight: 620, idealHeight: 720)
+        .toolbar {
+            ToolbarItemGroup(placement: .primaryAction) {
+                if store.lc3Active {
+                    Button(role: .destructive) {
+                        store.stopLC3Session()
+                    } label: {
+                        Label("Stop 48 kHz", systemImage: "stop.circle.fill")
+                    }
+                    .help("Stop active 48 kHz LC3 audio session")
+                }
+
+                Button {
+                    store.refreshAllStatus()
+                } label: {
+                    Label("Refresh", systemImage: "arrow.clockwise")
+                }
+                .help("Refresh Bluetooth, battery, and device status")
+                .disabled(store.busy)
+            }
+        }
+    }
+
+    private var sidebar: some View {
+        VStack(spacing: 0) {
+            List(StudioSection.allCases, selection: $store.selectedSection) { section in
+                HStack {
+                    Label(section.title, systemImage: section.systemImage)
+                    Spacer()
+                    sidebarBadge(for: section)
+                }
+                .tag(section)
+            }
+            .listStyle(.sidebar)
+
+            Divider()
+
+            // Compact footer showing live device & battery heartbeat
+            HStack(spacing: 8) {
+                Circle()
+                    .fill(store.bluetoothConnected ? Color.green : Color.secondary.opacity(0.4))
+                    .frame(width: 8, height: 8)
+                VStack(alignment: .leading, spacing: 1) {
+                    Text(store.bluetoothConnected ? "TX \(store.serialSuffix)" : "Disconnected")
+                        .font(.caption.weight(.semibold))
+                    let batt = store.sppBatteryPercent ?? store.batteryPercent
+                    Text(batt.map { "\($0)% · \(store.lc3Active ? "48 kHz Live" : (store.port10Authorized ? "Authorized" : "Port 10 Ready"))" } ?? "Waiting for Mic Pro")
+                        .font(.caption2.monospacedDigit())
+                        .foregroundStyle(.secondary)
+                        .lineLimit(1)
+                }
+                Spacer(minLength: 0)
+            }
+            .padding(.horizontal, 14)
+            .padding(.vertical, 10)
+        }
+        .navigationSplitViewColumnWidth(min: 195, ideal: 215, max: 250)
+    }
+
+    @ViewBuilder
+    private func sidebarBadge(for section: StudioSection) -> some View {
+        switch section {
+        case .audio48k where store.lc3Active:
+            Text("LIVE")
+                .font(.caption2.weight(.bold))
+                .foregroundStyle(.white)
+                .padding(.horizontal, 6)
+                .padding(.vertical, 2)
+                .background(store.lc3Mode == .recording ? Color.red : Color.green, in: Capsule())
+        case .settings where store.bluetoothConnected && !store.port10Authorized:
+            Image(systemName: "lock.fill")
+                .font(.caption2)
+                .foregroundStyle(.orange)
+        case .recordings where !store.recordings.isEmpty:
+            Text("\(store.recordings.count)")
+                .font(.caption2.monospacedDigit())
+                .foregroundStyle(.secondary)
+        default:
+            EmptyView()
+        }
+    }
+
+    @ViewBuilder
+    private var detailContent: some View {
+        switch store.selectedSection {
+        case .overview:
+            SwiftUIOverviewView(store: store)
+        case .audio48k:
+            SwiftUIAudio48kView(store: store)
+        case .settings:
+            SwiftUISettingsView(store: store)
+        case .eink:
+            SwiftUIEInkStudioView(store: store)
+        case .recordings:
+            SwiftUIRecordingsView(store: store)
+        case .diagnostics:
+            SwiftUIDiagnosticsView(store: store)
+        }
+    }
+
+    private func bannerBar(text: String, isError: Bool) -> some View {
+        HStack(spacing: 10) {
+            Image(systemName: isError ? "exclamationmark.triangle.fill" : "checkmark.circle.fill")
+                .foregroundStyle(isError ? .red : .green)
+            Text(text)
+                .font(.caption.weight(.medium))
+                .lineLimit(2)
+            Spacer()
+            Button {
+                store.dismissBanner()
+            } label: {
+                Image(systemName: "xmark")
+                    .font(.caption2)
+            }
+            .buttonStyle(.plain)
+            .help("Dismiss notification")
+        }
+        .padding(.horizontal, 16)
+        .padding(.vertical, 8)
+        .background((isError ? Color.red : Color.green).opacity(0.11))
+    }
+}

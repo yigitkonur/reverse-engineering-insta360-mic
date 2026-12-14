@@ -115,14 +115,17 @@ extension Probe {
         guard Date().timeIntervalSince(lastPowerUIAt) >= 1 else { return }; lastPowerUIAt = Date()
         updateStatusTitle()
         recordingFilesWindow?.tick()
-        guard force || controlPanel?.window.isVisible == true || menuPopover?.popover.isShown == true || powerWindow?.window.isVisible == true else{return}
+        let studioOrPopoverVisible = MainActor.assumeIsolated { controlPanel?.window.isVisible == true || menuPopover?.popover.isShown == true }
+        guard force || studioOrPopoverVisible || powerWindow?.window.isVisible == true else{return}
         let text = powerStrings()
         powerMenuLabels["battery"]?.title = text.battery
         powerMenuLabels["read"]?.title = text.read
         powerMenuLabels["activity"]?.title = text.activity
         powerMenuLabels["recording"]?.title = text.recording
-        controlPanel?.update(probe:self)
-        menuPopover?.update(probe:self)
+        Task { @MainActor in
+            controlPanel?.update(probe:self)
+            menuPopover?.update(probe:self)
+        }
         guard let dashboard = powerWindow, dashboard.window.isVisible else { return }
         loadPowerHistory()
         dashboard.battery.stringValue = text.battery

@@ -118,7 +118,7 @@ class Probe: NSObject, NSApplicationDelegate, CBCentralManagerDelegate, CBPeriph
     func applicationDidFinishLaunching(_ notification: Notification) {
         for name in ["logs","backups","recordings"] {try? FileManager.default.createDirectory(at:DeviceConfig.dataDirectory.appendingPathComponent(name),withIntermediateDirectories:true,attributes:[.posixPermissions:0o700])}
         setupAudioMenu()
-        codexQuota.didUpdate = { [weak self] in guard let self=self else{return};self.controlPanel?.update(probe:self);self.menuPopover?.update(probe:self) };codexQuota.refresh()
+        codexQuota.didUpdate = { [weak self] in guard let self=self else{return};Task { @MainActor in self.controlPanel?.update(probe:self);self.menuPopover?.update(probe:self) } };codexQuota.refresh()
         panelShortcut=PanelShortcut();panelShortcut?.onToggle = { [weak self] in self?.toggleControlPanel() }
         if let error=panelShortcut?.error { log(error) }
         DispatchQueue.main.async { [weak self] in guard let self=self else{return};self.edgeDock=EdgeDock(probe:self) }
@@ -177,7 +177,7 @@ class Probe: NSObject, NSApplicationDelegate, CBCentralManagerDelegate, CBPeriph
                 self.interactiveTest?.holdMode.state = .off; self.interactiveTest?.previewMode()
                 self.interactiveTest?.detail.stringValue = "Candidate port 11: connect and listen only; no settings commands sent. Re-enable voice input before clicking Start."
             }
-            if action.trimmingCharacters(in: .whitespacesAndNewlines) == "show-menu-popover" { self.toggleMenuPopover() }
+            if action.trimmingCharacters(in: .whitespacesAndNewlines) == "show-menu-popover" { Task { @MainActor in self.toggleMenuPopover() } }
             if action.trimmingCharacters(in: .whitespacesAndNewlines) == "show-control-panel" { self.showControlPanel() }
             if action.trimmingCharacters(in: .whitespacesAndNewlines) == "show-wallpaper-library" { self.chooseWallpaperImage() }
             if action.trimmingCharacters(in: .whitespacesAndNewlines) == "interactive-test" { self.showInteractiveTest() }

@@ -78,5 +78,5 @@ final class WallpaperLibraryWindow: NSObject, NSSearchFieldDelegate {
         for url in picker.urls {do{selectedID=try store.importImage(url).id;loaded+=1}catch{failures+=1}}
         clearFilters();updateMenus();refresh();status.stringValue="Imported \(loaded) image(s), \(failures) failed; duplicates are skipped automatically. Edit tags, then preview when ready."
     }
-    @objc private func useSelected(){guard let asset=selected,let image=store.image(for:asset),let probe=probe else{return};if probe.controlPanel?.wallpaperEditor==nil{probe.controlPanel?.wallpaperEditor=WallpaperEditor(probe:probe)};probe.controlPanel?.wallpaperEditor?.useImage(image,name:asset.title);probe.controlPanel?.wallpaperEditor?.show()}
+    @MainActor @objc private func useSelected(){guard let asset=selected,let image=store.image(for:asset),let probe=probe else{return};let panel=probe.ensureStudioControlPanel();panel.store.sourceImage=image;panel.store.sourceImageName=asset.title;panel.store.rerenderWallpaper();panel.selectSection(.eink);panel.show()}
 }

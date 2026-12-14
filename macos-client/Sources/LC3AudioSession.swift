@@ -1,9 +1,11 @@
 import Foundation
 import AVFoundation
+import AudioToolbox
+import CoreAudio
 import IOBluetooth
 
 /// Live RFCOMM Port 12 (SPP 0x1101) 48 kHz LC3 HD audio session.
-/// Decodes FC EF FD F1 frames via liblc3, optionally records to 48 kHz WAV and/or plays live to CoreAudio output.
+/// Decodes FC EF FD F1 frames via liblc3, optionally records to 48 kHz WAV and/or plays live to a chosen CoreAudio output.
 final class LC3AudioSession: NSObject, IOBluetoothRFCOMMChannelDelegate {
     enum Mode: String { case idle, recording, monitoring }
 
@@ -22,6 +24,8 @@ final class LC3AudioSession: NSObject, IOBluetoothRFCOMMChannelDelegate {
     private(set) var startedAt: Date?
     private(set) var targetDuration: TimeInterval?
     private(set) var outputPath: String?
+    private(set) var lastSavedURL: URL?
+    private(set) var selectedOutputDeviceID: AudioDeviceID?
     private(set) var monitorEnabled = false
     private(set) var packetCount = 0
     private(set) var frameCount = 0
@@ -32,13 +36,22 @@ final class LC3AudioSession: NSObject, IOBluetoothRFCOMMChannelDelegate {
     private(set) var latestRMSDB: Double = -120.0
     private(set) var latestPeakDB: Double = -120.0
     private(set) var peakOverallDB: Double = -120.0
+    private(set) var levelHistory: [Double] = Array(repeating: 0, count: 48)
+    private(set) var lastError: String?
     private var sumSqTotal: Double = 0
     private var sampleTotal: Int = 0
     private(set) var lastSummary: [String: Any]?
     private var opening = false
     private var openStartedAt: Date?
+    private var lastNotifyAt: Date = .distantPast
+
+    var onLiveUpdate: (() -> Void)?
 
     var active: Bool { mode != .idle || opening }
+    var elapsedSeconds: TimeInterval {
+        guard active, let startedAt = startedAt else { return 0 }
+        return max(0, Date().timeIntervalSince(startedAt))
+    }
 
     init(probe: Probe) {
         self.probe = probe
@@ -73,13 +86,13 @@ final class LC3AudioSession: NSObject, IOBluetoothRFCOMMChannelDelegate {
         return info
     }
 
-    func startRecord(id: String, seconds: TimeInterval, outPath: String?, monitor: Bool) {
+    func startRecord(id: String?, seconds: TimeInterval?, outPath: String?, monitor: Bool, outputDeviceID: AudioDeviceID? = nil) {
         guard !active else {
-            probe?.agentReply(id, ["ok": false, "error": "lc3_session_already_active"])
+            if let id = id { probe?.agentReply(id, ["ok": false, "error": "lc3_session_already_active"]) }
             return
         }
-        guard (1...300).contains(seconds) else {
-            probe?.agentReply(id, ["ok": false, "error": "seconds must be between 1 and 300"])
+        if let seconds = seconds, !(1...300).contains(seconds) {
+            if let id = id { probe?.agentReply(id, ["ok": false, "error": "seconds must be between 1 and 300"]) }
             return
         }
         let resolvedPath: String
@@ -89,15 +102,15 @@ final class LC3AudioSession: NSObject, IOBluetoothRFCOMMChannelDelegate {
             let stamp = ISO8601DateFormatter().string(from: Date()).replacingOccurrences(of: ":", with: "-")
             resolvedPath = projectRoot + "/recordings/lc3-48khz-\(stamp).wav"
         }
-        startCommon(id: id, mode: .recording, duration: seconds, wavPath: resolvedPath, monitor: monitor)
+        startCommon(id: id, mode: .recording, duration: seconds, wavPath: resolvedPath, monitor: monitor, outputDeviceID: outputDeviceID)
     }
 
-    func startMonitor(id: String?) {
+    func startMonitor(id: String?, outputDeviceID: AudioDeviceID? = nil) {
         guard !active else {
             if let id = id { probe?.agentReply(id, ["ok": false, "error": "lc3_session_already_active"]) }
             return
         }
-        startCommon(id: id, mode: .monitoring, duration: nil, wavPath: nil, monitor: true)
+        startCommon(id: id, mode: .monitoring, duration: nil, wavPath: nil, monitor: true, outputDeviceID: outputDeviceID)
     }
 
     func stop(id: String? = nil, error: String? = nil) {
@@ -124,6 +137,10 @@ final class LC3AudioSession: NSObject, IOBluetoothRFCOMMChannelDelegate {
             return r > 1e-6 ? 20.0 * log10(r) : -120.0
         }() : -120.0
         let finalErr = error ?? writeErr
+        lastError = finalErr
+        if prevMode == .recording && frameCount > 0 && finalErr == nil, let path = outputPath {
+            lastSavedURL = URL(fileURLWithPath: path)
+        }
         let summary: [String: Any] = [
             "ok": finalErr == nil && (prevMode == .monitoring || frameCount > 0),
             "mode": prevMode.rawValue,
@@ -154,40 +171,51 @@ final class LC3AudioSession: NSObject, IOBluetoothRFCOMMChannelDelegate {
             probe?.agentReply(id, summary)
         }
         probe?.refreshBatteryDisplay()
+        onLiveUpdate?()
     }
 
-    private func startCommon(id: String?, mode: Mode, duration: TimeInterval?, wavPath: String?, monitor: Bool) {
+    private func startCommon(id: String?, mode: Mode, duration: TimeInterval?, wavPath: String?, monitor: Bool, outputDeviceID: AudioDeviceID?) {
         guard let probe = probe else { return }
         guard !probe.handoffSuppressed else {
+            lastError = "handed_off; return-to-mac required"
             if let id = id { probe.agentReply(id, ["ok": false, "error": "handed_off; return-to-mac required"]) }
+            onLiveUpdate?()
             return
         }
         guard !probe.deviceTransactionBusy else {
+            lastError = "Another device operation is busy"
             if let id = id { probe.agentReply(id, ["ok": false, "error": "busy"]) }
+            onLiveUpdate?()
             return
         }
         guard let device = SystemBattery.device(), device.isConnected(),
               let services = device.services as? [IOBluetoothSDPServiceRecord],
               let spp = services.first(where: { $0.matchesUUID16(0x1101) }) else {
+            lastError = "Bluetooth SPP Port 12 unavailable (is Mic Pro connected?)"
             if let id = id { probe.agentReply(id, ["ok": false, "error": "spp_port_12_unavailable"]) }
+            onLiveUpdate?()
             return
         }
         var port: BluetoothRFCOMMChannelID = 12
         guard spp.getRFCOMMChannelID(&port) == 0 else {
+            lastError = "SPP RFCOMM channel ID unavailable"
             if let id = id { probe.agentReply(id, ["ok": false, "error": "spp_channel_id_unavailable"]) }
+            onLiveUpdate?()
             return
         }
         do {
             let dec = try DynamicLC3Decoder(sampleRate: 48_000, frameDurationUs: 10_000)
             let writer = try wavPath.map { try WAVWriter(url: URL(fileURLWithPath: $0), sampleRate: 48_000, channels: 1) }
             if monitor {
-                try startAudioEngine()
+                try startAudioEngine(outputDeviceID: outputDeviceID)
             }
             self.decoder = dec
             self.wavWriter = writer
         } catch {
             stopAudioEngine()
+            lastError = error.localizedDescription
             if let id = id { probe.agentReply(id, ["ok": false, "error": error.localizedDescription]) }
+            onLiveUpdate?()
             return
         }
 
@@ -195,6 +223,7 @@ final class LC3AudioSession: NSObject, IOBluetoothRFCOMMChannelDelegate {
         self.mode = mode
         self.targetDuration = duration
         self.outputPath = wavPath
+        self.selectedOutputDeviceID = outputDeviceID
         self.monitorEnabled = monitor
         self.parser = LC3PacketStream()
         self.packetCount = 0
@@ -206,11 +235,14 @@ final class LC3AudioSession: NSObject, IOBluetoothRFCOMMChannelDelegate {
         self.latestRMSDB = -120.0
         self.latestPeakDB = -120.0
         self.peakOverallDB = -120.0
+        self.levelHistory = Array(repeating: 0, count: 48)
+        self.lastError = nil
         self.sumSqTotal = 0
         self.sampleTotal = 0
         self.startedAt = nil
         self.opening = true
         self.openStartedAt = Date()
+        self.onLiveUpdate?()
 
         probe.log("LC3 48kHz: opening RFCOMM port \(port) (\(mode.rawValue), monitor=\(monitor))")
         var ch: IOBluetoothRFCOMMChannel?
@@ -239,8 +271,22 @@ final class LC3AudioSession: NSObject, IOBluetoothRFCOMMChannelDelegate {
         }
     }
 
-    private func startAudioEngine() throws {
+    private func startAudioEngine(outputDeviceID: AudioDeviceID?) throws {
         let engine = AVAudioEngine()
+        if let devID = outputDeviceID, let audioUnit = engine.outputNode.audioUnit {
+            var targetID = devID
+            let status = AudioUnitSetProperty(
+                audioUnit,
+                kAudioOutputUnitProperty_CurrentDevice,
+                kAudioUnitScope_Global,
+                0,
+                &targetID,
+                UInt32(MemoryLayout<AudioDeviceID>.size)
+            )
+            if status != noErr {
+                throw AudioRoutingError(message: "Could not route 48 kHz monitor to selected output device (\(status))")
+            }
+        }
         let node = AVAudioPlayerNode()
         guard let format = AVAudioFormat(commonFormat: .pcmFormatFloat32, sampleRate: 48_000, channels: 1, interleaved: false) else {
             throw LC3Error.decoderInitFailed
@@ -324,6 +370,9 @@ final class LC3AudioSession: NSObject, IOBluetoothRFCOMMChannelDelegate {
                     self.latestRMSDB = stats.rmsDB
                     self.latestPeakDB = stats.peakDB
                     if stats.peakDB > self.peakOverallDB { self.peakOverallDB = stats.peakDB }
+                    let normalized = max(0.0, min(1.0, (stats.rmsDB + 75.0) / 75.0))
+                    if self.levelHistory.count >= 48 { self.levelHistory.removeFirst() }
+                    self.levelHistory.append(normalized)
                     for s in packetSamples {
                         let v = Double(s) / 32768.0
                         self.sumSqTotal += v * v
@@ -337,6 +386,11 @@ final class LC3AudioSession: NSObject, IOBluetoothRFCOMMChannelDelegate {
                         self.schedulePlayback(samples: packetSamples)
                     }
                 }
+            }
+            let now = Date()
+            if now.timeIntervalSince(self.lastNotifyAt) >= 0.06 {
+                self.lastNotifyAt = now
+                self.onLiveUpdate?()
             }
         }
     }

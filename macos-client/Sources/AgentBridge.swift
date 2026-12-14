@@ -37,10 +37,17 @@ extension Probe {
                 "battery_is_cached": batteryIsCached, "settings_restored": pulseWorkflow?.restored as Any? ?? NSNull()]
         result["codex_quota"] = ["remaining":codexQuota.summary,"reading":codexQuota.reading,"stale":codexQuota.snapshot?.stale() as Any? ?? NSNull(),"windows":codexQuota.snapshot?.windows.map{["used_percent":$0.used_percent,"window_minutes":$0.window_minutes,"resets_at":$0.resets_at]} as Any? ?? NSNull()]
         result["edge_dock"] = ["enabled":edgeDock?.enabled == true,"revealed":edgeDock?.revealed == true,"always_visible":edgeDock?.always == true,"compact":edgeDock?.compact == true,"position_fraction":edgeDock?.position ?? 0.6]
-        result["panel"] = ["visible":controlPanel?.window.isVisible == true,
-            "pinned":UserDefaults.standard.bool(forKey:"sidebarPinned"),
-            "shortcut":panelShortcut?.label ?? "Not Registered", "shortcut_error":panelShortcut?.error as Any? ?? NSNull(),
-            "tab":controlPanel?.selectedTab as Any? ?? NSNull()]
+        let panelSnapshot: [String: Any] = MainActor.assumeIsolated {
+            [
+                "visible": controlPanel?.window.isVisible == true,
+                "pinned": UserDefaults.standard.bool(forKey: "sidebarPinned"),
+                "shortcut": panelShortcut?.label ?? "Not Registered",
+                "shortcut_error": panelShortcut?.error as Any? ?? NSNull(),
+                "tab": controlPanel?.selectedTab as Any? ?? NSNull(),
+                "section": controlPanel?.store.selectedSection.rawValue as Any? ?? NSNull(),
+            ]
+        }
+        result["panel"] = panelSnapshot
         result["handoff_phase"] = handoffState.phase.rawValue
         result["app_connections_suppressed"] = handoffSuppressed
         result["handoff_status"] = handoffDescription
@@ -291,6 +298,15 @@ extension Probe {
                 let sub = (object["subaction"] as? String) ?? "start"
                 if sub == "stop" { lc3Session?.stop(id: id) }
                 else { lc3Session?.startMonitor(id: id) }
+            }
+            else if action == "open-studio" {
+                let sectionRaw = (object["section"] as? String) ?? ""
+                Task { @MainActor in
+                    let panel = self.ensureStudioControlPanel()
+                    if let sec = StudioSection(rawValue: sectionRaw) { panel.selectSection(sec) }
+                    panel.show()
+                }
+                agentReply(id, ["ok": true, "action": "open-studio", "section": sectionRaw.isEmpty ? "current" : sectionRaw])
             }
             else if action == "vibrate" { startAgentPulse(id: id) }
             else if action == "blink" {

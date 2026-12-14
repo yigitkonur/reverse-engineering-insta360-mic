@@ -128,7 +128,15 @@ final class InteractiveSerialTest: NSObject, NSWindowDelegate, IOBluetoothRFCOMM
     }
     func advanceRecordings() {
         guard let plan = recordingListPlan, busy, stage == "Open" else { return }
-        if let id = agentRequestID { probe?.recordingFilesWindow?.updateProgress(id:id,found:plan.state == .list ? plan.total : (plan.selectedDetailsOnly ? 1 : plan.total),details:plan.metadata.count,scanning:plan.state == .list) }
+        if let id = agentRequestID {
+            let found = plan.state == .list ? plan.total : (plan.selectedDetailsOnly ? 1 : plan.total)
+            let details = plan.metadata.count
+            let scanning = plan.state == .list
+            probe?.recordingFilesWindow?.updateProgress(id: id, found: found, details: details, scanning: scanning)
+            Task { @MainActor [weak self] in
+                self?.probe?.controlPanel?.updateRecordingProgress(id: id, found: found, details: details, scanning: scanning)
+            }
+        }
         if plan.state == .failed { requestStarted = nil; close(); return }
         if plan.state == .ready {
             requestStarted = nil

@@ -6,6 +6,7 @@ from pathlib import Path
 root = Path.home() / 'Library' / 'Application Support' / 'MicProMac' / 'logs' / 'agent'
 ACTIONS = (
     'status',
+    'open-studio',
     'authorize',
     'settings-get',
     'settings-set',
@@ -29,6 +30,7 @@ PALETTE_CHOICES = ('black', 'white', 'yellow', 'red', 'blue', 'green')
 
 parser = argparse.ArgumentParser(description=__doc__)
 parser.add_argument('action', choices=ACTIONS)
+parser.add_argument('--section', choices=('overview', 'audio48k', 'settings', 'eink', 'recordings', 'diagnostics'), help='Studio section for open-studio')
 parser.add_argument('--duration', type=float)
 parser.add_argument('--timeout', type=float, help='Authorization wait timeout in seconds (10..180)')
 parser.add_argument('--seconds', type=float, help='48 kHz LC3 recording duration in seconds (1..300)')
@@ -94,6 +96,8 @@ request = root / (req_id + '.request.json')
 response = root / (req_id + '.response.json')
 
 payload = {'action': args.action}
+if args.section:
+    payload['section'] = args.section
 if args.action in ('recordings-list', 'recordings-download'):
     payload['transport'] = args.transport
 if args.usb_root:
@@ -150,7 +154,7 @@ wait_budget = (
     else 1100 if args.action == 'recordings-list'
     else (args.seconds or 5) + 15 if args.action == 'lc3-record'
     else (args.timeout or 90) + 10 if args.action == 'authorize'
-    else 10 if args.action in ('status', 'lc3-status', 'lc3-monitor', 'recordings-progress', 'recordings-cancel', 'wallpaper-render')
+    else 10 if args.action in ('status', 'open-studio', 'lc3-status', 'lc3-monitor', 'recordings-progress', 'recordings-cancel', 'wallpaper-render')
     else 200
 )
 deadline = time.monotonic() + wait_budget

@@ -28,5 +28,12 @@ with tempfile.TemporaryDirectory(prefix='micpro-public-tests-') as temporary:
   subprocess.run(['swiftc','-module-cache-path',str(folder/'cache'),*[str(root/'Sources'/f'{s}.swift') for s in sources],str(root/'Tests'/name/'main.swift'),'-o',str(binary)],check=True)
   env=os.environ.copy();env['MICPRO_CONFIG']=str(folder/'missing.json' if name=='DeviceConfig' else config)
   subprocess.run([str(binary)],check=True,env=env)
- subprocess.run(['swiftc','-typecheck','-module-cache-path',str(folder/'cache'),*[str(p) for p in sorted((root/'Sources').glob('*.swift'))],'-framework','AppKit','-framework','AVFoundation','-framework','Carbon','-framework','CoreBluetooth','-framework','CoreAudio','-framework','IOBluetooth'],check=True)
+ extra_flags=[]
+ for candidate in (Path('/Applications/Xcode.app/Contents/Developer/Platforms/MacOSX.platform/Developer/usr/lib/swift/host/plugins'),):
+  if candidate.is_dir():
+   extra_flags=['-plugin-path',str(candidate)]
+   break
+ if not extra_flags and Path('/Library/Developer/CommandLineTools/SDKs/MacOSX26.5.sdk').is_dir():
+  extra_flags=['-sdk','/Library/Developer/CommandLineTools/SDKs/MacOSX26.5.sdk']
+ subprocess.run(['swiftc','-typecheck',*extra_flags,'-module-cache-path',str(folder/'cache'),*[str(p) for p in sorted((root/'Sources').glob('*.swift'))],'-framework','AppKit','-framework','AudioToolbox','-framework','AVFoundation','-framework','Carbon','-framework','CoreBluetooth','-framework','CoreAudio','-framework','IOBluetooth','-framework','SwiftUI'],check=True)
 print('PASS: checked '+', '.join(selected)+' and full-source typecheck')

@@ -7,7 +7,19 @@ micpro_git_revision=$(git rev-parse --short HEAD 2>/dev/null || echo source)
 if [[ -n "$(git status --porcelain 2>/dev/null || true)" ]]; then micpro_git_revision="${micpro_git_revision}-dirty"; fi
 mkdir -p 'build/Mic Pro Probe.app/Contents/MacOS' 'build/Mic Pro Probe.app/Contents/Resources' logs
 cp scripts/codex-quota.py 'build/Mic Pro Probe.app/Contents/Resources/codex-quota.py'
-swiftc -O -module-cache-path build/module-cache Sources/*.swift -framework AppKit -framework AVFoundation -framework Carbon -framework CoreBluetooth -framework CoreAudio -framework IOBluetooth -o 'build/Mic Pro Probe.app/Contents/MacOS/MicProProbe'
+SWIFT_EXTRA_ARGS=()
+for p in \
+  "/Applications/Xcode.app/Contents/Developer/Platforms/MacOSX.platform/Developer/usr/lib/swift/host/plugins" \
+  "$(xcode-select -p 2>/dev/null)/Platforms/MacOSX.platform/Developer/usr/lib/swift/host/plugins"; do
+  if [[ -d "$p" ]]; then
+    SWIFT_EXTRA_ARGS+=(-plugin-path "$p")
+    break
+  fi
+done
+if [[ ${#SWIFT_EXTRA_ARGS[@]} -eq 0 && -d "/Library/Developer/CommandLineTools/SDKs/MacOSX26.5.sdk" ]]; then
+  SWIFT_EXTRA_ARGS+=(-sdk "/Library/Developer/CommandLineTools/SDKs/MacOSX26.5.sdk")
+fi
+swiftc -O "${SWIFT_EXTRA_ARGS[@]}" -module-cache-path build/module-cache Sources/*.swift -framework AppKit -framework AudioToolbox -framework AVFoundation -framework Carbon -framework CoreBluetooth -framework CoreAudio -framework IOBluetooth -framework SwiftUI -o 'build/Mic Pro Probe.app/Contents/MacOS/MicProProbe'
 swiftc -module-cache-path build/module-cache Sources/DeviceConfig.swift Sources/SystemBattery.swift scripts/BatteryReader/main.swift -framework IOBluetooth -o 'build/Mic Pro Probe.app/Contents/MacOS/MicProBatteryReader'
 cat > 'build/Mic Pro Probe.app/Contents/Info.plist' <<'PLIST'
 <?xml version="1.0" encoding="UTF-8"?>
