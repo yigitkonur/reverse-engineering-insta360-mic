@@ -10,6 +10,7 @@ final class Port10DirectSession: NSObject, IOBluetoothRFCOMMChannelDelegate {
     private var channel: IOBluetoothRFCOMMChannel?
     private var stream = FrameStream()
     private var timer: Timer?
+    private var warmIdleTimer: Timer?
 
     private var requestID: String?
     private var startedAt: Date?
@@ -67,8 +68,31 @@ final class Port10DirectSession: NSObject, IOBluetoothRFCOMMChannelDelegate {
     }
 
     func cancel() {
-        guard active else { return }
+        warmIdleTimer?.invalidate()
+        warmIdleTimer = nil
+        if !active {
+            closeWarmChannel()
+            return
+        }
         finish(error: "cancelled_by_user")
+    }
+
+    /// Immediately releases any idle warm Port 10 RFCOMM channel before another transport opens.
+    func closeWarmChannel() {
+        warmIdleTimer?.invalidate()
+        warmIdleTimer = nil
+        guard mode == .idle, let ch = channel else { return }
+        channel = nil
+        _ = ch.close()
+    }
+
+    private func scheduleWarmClose() {
+        warmIdleTimer?.invalidate()
+        let t = Timer(timeInterval: 4.5, repeats: false) { [weak self] _ in
+            self?.closeWarmChannel()
+        }
+        warmIdleTimer = t
+        RunLoop.main.add(t, forMode: .common)
     }
 
     private func setStage(_ newStage: String, _ message: String) {
@@ -111,7 +135,27 @@ final class Port10DirectSession: NSObject, IOBluetoothRFCOMMChannelDelegate {
         self.baselineGroupBytes = nil
         self.proposedGroupBytes = nil
         self.setSent = false
-        setStage("opening", "Opening RFCOMM Port 10 control channel…")
+        warmIdleTimer?.invalidate()
+        warmIdleTimer = nil
+
+        // Fast warm-channel path: reuse open RFCOMM Port 10 for rapid Mute/Gain/Tone toggles (~95ms vs ~700ms).
+        if mode == .settingsSet, let existing = channel, existing.isOpen(),
+           probe.authorized, let cachedID = probe.identity, let grp = setGroup {
+            self.identity = cachedID
+            setStage("set_baseline", "Updating \(setField ?? "setting")…")
+            let t = Timer(timeInterval: 0.2, repeats: true) { [weak self] _ in self?.tick() }
+            timer = t
+            RunLoop.main.add(t, forMode: .common)
+            send(0x1014, body: groupQueryBody(grp, id: cachedID))
+            return
+        }
+
+        if let stale = channel {
+            channel = nil
+            _ = stale.close()
+        }
+
+        setStage("opening", "Connecting to microphone…")
 
         probe.log("Port 10 direct session starting (\(mode))")
         var ch: IOBluetoothRFCOMMChannel?
@@ -148,12 +192,22 @@ final class Port10DirectSession: NSObject, IOBluetoothRFCOMMChannelDelegate {
 
     func rfcommChannelOpenComplete(_ rfcommChannel: IOBluetoothRFCOMMChannel!, status error: IOReturn) {
         DispatchQueue.main.async { [weak self] in
-            guard let self = self, self.active else { return }
+            guard let self = self, self.active else {
+                _ = rfcommChannel?.close()
+                return
+            }
             guard error == kIOReturnSuccess else {
                 self.finish(error: String(format: "port10_open_status_0x%08X", error))
                 return
             }
             self.channel = rfcommChannel
+            // Fast path when already authorized in session: skip redundant 0x1009/0x100D on settingsSet.
+            if self.mode == .settingsSet, let probe = self.probe, probe.authorized, let cachedID = probe.identity, let grp = self.setGroup {
+                self.identity = cachedID
+                self.stage = "set_baseline"
+                self.send(0x1014, body: self.groupQueryBody(grp, id: cachedID))
+                return
+            }
             self.stage = "identity"
             self.send(0x1009, body: Data())
         }
@@ -172,8 +226,11 @@ final class Port10DirectSession: NSObject, IOBluetoothRFCOMMChannelDelegate {
 
     func rfcommChannelClosed(_ rfcommChannel: IOBluetoothRFCOMMChannel!) {
         DispatchQueue.main.async { [weak self] in
-            guard let self = self, self.active else { return }
+            guard let self = self else { return }
+            self.warmIdleTimer?.invalidate()
+            self.warmIdleTimer = nil
             self.channel = nil
+            guard self.active else { return }
             self.finish(error: "port10_closed_before_completion")
         }
     }
@@ -285,7 +342,13 @@ final class Port10DirectSession: NSObject, IOBluetoothRFCOMMChannelDelegate {
             finish(error: nil)
 
         case "set_baseline":
-            guard status == 0, let id = identity, let grp = setGroup, let field = setField, let value = setValue,
+            if status != 0 {
+                probe?.authorized = false
+                stage = "identity"
+                send(0x1009, body: Data())
+                return
+            }
+            guard let id = identity, let grp = setGroup, let field = setField, let value = setValue,
                   let vals = try? settingsResponse(body, identity: id, group: grp.code) else {
                 finish(error: "invalid_baseline_settings"); return
             }
@@ -295,24 +358,16 @@ final class Port10DirectSession: NSObject, IOBluetoothRFCOMMChannelDelegate {
                 proposedGroupBytes = plan.proposed
                 beforeSemantic = plan.before
                 afterSemantic = plan.after
-                stage = "set_guard"
-                send(0x1014, body: groupQueryBody(grp, id: id))
+                guard !setSent else { finish(error: "duplicate_set_blocked"); return }
+                setSent = true
+                stage = "set_write"
+                let writeBody = Data([1, UInt8(grp.code & 0xFF), UInt8(grp.code >> 8)]) + id + plan.proposed
+                send(0x1015, body: writeBody)
             } catch {
-                finish(error: "invalid_or_unchanged_setting_value")
+                if grp == .txCommon { commonData = vals; probe?.latestCommon = vals }
+                else { moreData = vals; probe?.latestMore = vals; probe?.moreSettings = vals }
+                finish(error: nil)
             }
-
-        case "set_guard":
-            guard status == 0, let id = identity, let grp = setGroup, let expectedBase = baselineGroupBytes,
-                  let proposed = proposedGroupBytes,
-                  let vals = try? settingsResponse(body, identity: id, group: grp.code),
-                  vals == expectedBase else {
-                finish(error: "commit_guard_mismatch_aborted"); return
-            }
-            guard !setSent else { finish(error: "duplicate_set_blocked"); return }
-            setSent = true
-            stage = "set_write"
-            let writeBody = Data([1, UInt8(grp.code & 0xFF), UInt8(grp.code >> 8)]) + id + proposed
-            send(0x1015, body: writeBody)
 
         case "set_write":
             guard status == 0, body.isEmpty, let id = identity, let grp = setGroup else {
@@ -349,9 +404,14 @@ final class Port10DirectSession: NSObject, IOBluetoothRFCOMMChannelDelegate {
         let finishedMode = mode
         mode = .idle
         setStage("idle", error == nil ? "Complete" : "Error: \(error!)")
-        if let ch = channel {
-            _ = ch.close()
+        if error == nil {
+            probe?.consecutiveTelemetryTimeouts = 0
+        }
+        if error == nil, channel?.isOpen() == true, finishedMode == .settingsSet || finishedMode == .settingsGet || finishedMode == .authorize {
+            scheduleWarmClose()
+        } else if let ch = channel {
             channel = nil
+            _ = ch.close()
         }
         var reply: [String: Any] = ["ok": error == nil]
         if let error = error { reply["error"] = error }

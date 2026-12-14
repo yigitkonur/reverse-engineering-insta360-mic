@@ -68,17 +68,19 @@ struct MicProStudioRootView: View {
 
             Divider()
 
-            // Compact footer showing live device, true Port 10 battery & Mic Guard heartbeat
+            // Compact footer showing live device & clean battery/mute status
             HStack(spacing: 8) {
                 Circle()
                     .fill(
-                        store.isMicActiveInOtherApp
-                            ? Color.orange
-                            : (store.bluetoothConnected ? Color.green : Color.secondary.opacity(0.4))
+                        store.bluetoothConnected && store.txCommon?.mute == true
+                            ? Color.red
+                            : (store.isMicActiveInOtherApp
+                                ? Color.orange
+                                : (store.bluetoothConnected ? Color.green : (store.usbVolumeName != nil ? Color.teal : Color.secondary.opacity(0.4))))
                     )
                     .frame(width: 8, height: 8)
                 VStack(alignment: .leading, spacing: 1) {
-                    Text(store.bluetoothConnected ? "TX \(store.serialSuffix)" : "Disconnected")
+                    Text(store.bluetoothConnected ? "Mic Pro" : (store.usbVolumeName != nil ? "Mic Pro (USB)" : "Disconnected"))
                         .font(.caption.weight(.semibold))
                     Text(sidebarFooterSubtitle)
                         .font(.caption2.monospacedDigit())
@@ -95,12 +97,13 @@ struct MicProStudioRootView: View {
 
     private var sidebarFooterSubtitle: String {
         if !store.bluetoothConnected {
-            return store.usbVolumeName.map { "USB · \($0)" } ?? "Bluetooth Offline"
+            return store.usbVolumeName.map { "USB · \($0)" } ?? "Offline"
         }
-        let battText = store.batteryPercent.map { "\($0)%" } ?? "—"
-        if store.lc3Active { return "\(battText) · 48 kHz Live" }
-        if store.isMicActiveInOtherApp { return "\(battText) · Mic In Use" }
-        return "\(battText) · \(store.port10Authorized ? "Authorized" : "Port 10 Ready")"
+        let battText = store.batteryPercent.map { "\($0)%" } ?? "Connected"
+        if store.txCommon?.mute == true { return "\(battText) · Muted" }
+        if store.lc3Active { return "\(battText) · HD Live" }
+        if store.isMicActiveInOtherApp { return "\(battText) · Mic Active" }
+        return "\(battText) · \(store.port10Authorized ? "Ready" : "Locked")"
     }
 
     @ViewBuilder

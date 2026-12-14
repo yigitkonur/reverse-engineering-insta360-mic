@@ -259,6 +259,7 @@ final class InteractiveSerialTest: NSObject, NSWindowDelegate, IOBluetoothRFCOMM
            stage == "Opening" || stage == "Closing" { end("Serial open or close timed out; close unconfirmed") }
     }
     func open() {
+        probe?.port10Session?.closeWarmChannel()
         guard let device = SystemBattery.device(), let services = device.services as? [IOBluetoothSDPServiceRecord] else { end("Serial service unavailable"); return }
         let published = services.contains { record in
             var id: BluetoothRFCOMMChannelID = 0

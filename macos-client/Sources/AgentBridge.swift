@@ -299,6 +299,17 @@ extension Probe {
                 if sub == "stop" { lc3Session?.stop(id: id) }
                 else { lc3Session?.startMonitor(id: id) }
             }
+            else if action == "open-popover" {
+                Task { @MainActor in
+                    self.controlPanel?.hide()
+                    if self.menuPopover?.popover.isShown == true {
+                        self.menuPopover?.store.syncFromProbe()
+                    } else {
+                        self.toggleMenuPopover()
+                    }
+                }
+                agentReply(id, ["ok": true, "action": "open-popover"])
+            }
             else if action == "open-studio" {
                 let sectionRaw = (object["section"] as? String) ?? ""
                 Task { @MainActor in

@@ -7,6 +7,7 @@ root = Path.home() / 'Library' / 'Application Support' / 'MicProMac' / 'logs' / 
 ACTIONS = (
     'status',
     'open-studio',
+    'open-popover',
     'authorize',
     'settings-get',
     'settings-set',
@@ -154,7 +155,7 @@ wait_budget = (
     else 1100 if args.action == 'recordings-list'
     else (args.seconds or 5) + 15 if args.action == 'lc3-record'
     else (args.timeout or 90) + 10 if args.action == 'authorize'
-    else 10 if args.action in ('status', 'open-studio', 'lc3-status', 'lc3-monitor', 'recordings-progress', 'recordings-cancel', 'wallpaper-render')
+    else 10 if args.action in ('status', 'open-studio', 'open-popover', 'lc3-status', 'lc3-monitor', 'recordings-progress', 'recordings-cancel', 'wallpaper-render')
     else 200
 )
 deadline = time.monotonic() + wait_budget

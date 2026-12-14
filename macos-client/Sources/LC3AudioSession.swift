@@ -43,7 +43,10 @@ final class LC3AudioSession: NSObject, IOBluetoothRFCOMMChannelDelegate {
     private(set) var lastSummary: [String: Any]?
     private var opening = false
     private var openStartedAt: Date?
+    private var lastPacketAt: Date?
     private var lastNotifyAt: Date = .distantPast
+    private var configChangeObserver: NSObjectProtocol?
+    private var engineRestartInFlight = false
 
     var onLiveUpdate: (() -> Void)?
 
@@ -113,6 +116,13 @@ final class LC3AudioSession: NSObject, IOBluetoothRFCOMMChannelDelegate {
         startCommon(id: id, mode: .monitoring, duration: nil, wavPath: nil, monitor: true, outputDeviceID: outputDeviceID)
     }
 
+    /// Hot-swaps the monitor output device while Live Monitor is running without dropping the Bluetooth stream.
+    func updateOutputDevice(_ outputDeviceID: AudioDeviceID?) {
+        selectedOutputDeviceID = outputDeviceID
+        guard active, monitorEnabled else { return }
+        restartAudioEngineIfNeeded()
+    }
+
     func stop(id: String? = nil, error: String? = nil) {
         timer?.invalidate()
         timer = nil
@@ -180,14 +190,15 @@ final class LC3AudioSession: NSObject, IOBluetoothRFCOMMChannelDelegate {
 
     private func startCommon(id: String?, mode: Mode, duration: TimeInterval?, wavPath: String?, monitor: Bool, outputDeviceID: AudioDeviceID?) {
         guard let probe = probe else { return }
+        probe.port10Session?.closeWarmChannel()
         guard !probe.handoffSuppressed else {
-            lastError = "handed_off; return-to-mac required"
+            lastError = "Microphone is handed off to your phone. Click Return to Mac first."
             if let id = id { probe.agentReply(id, ["ok": false, "error": "handed_off; return-to-mac required"]) }
             onLiveUpdate?()
             return
         }
         guard !probe.deviceTransactionBusy else {
-            lastError = "Another device operation is busy"
+            lastError = "Wait a moment for the current microphone command to finish."
             if let id = id { probe.agentReply(id, ["ok": false, "error": "busy"]) }
             onLiveUpdate?()
             return
@@ -195,7 +206,7 @@ final class LC3AudioSession: NSObject, IOBluetoothRFCOMMChannelDelegate {
         guard let device = SystemBattery.device(), device.isConnected(),
               let services = device.services as? [IOBluetoothSDPServiceRecord],
               let spp = services.first(where: { $0.matchesUUID16(0x1101) }) else {
-            lastError = "Bluetooth SPP Port 12 unavailable (is Mic Pro connected?)"
+            lastError = "Connect your Mic Pro over Bluetooth first."
             if let id = id { probe.agentReply(id, ["ok": false, "error": "spp_port_12_unavailable"]) }
             onLiveUpdate?()
             return
@@ -244,6 +255,7 @@ final class LC3AudioSession: NSObject, IOBluetoothRFCOMMChannelDelegate {
         self.sumSqTotal = 0
         self.sampleTotal = 0
         self.startedAt = nil
+        self.lastPacketAt = nil
         self.opening = true
         self.openStartedAt = Date()
         self.onLiveUpdate?()
@@ -267,19 +279,34 @@ final class LC3AudioSession: NSObject, IOBluetoothRFCOMMChannelDelegate {
 
     private func tick() {
         if opening, let openStarted = openStartedAt, Date().timeIntervalSince(openStarted) > 5.0 {
-            stop(error: "rfcomm12_open_timeout")
+            stop(error: "Could not open HD audio link. Reconnect Bluetooth if the microphone is out of range.")
             return
         }
-        // First-frame stall watchdog: if HFP SCO is held open by another app, TX stays in smiccall.adt and emits 0 LC3 frames.
+        // Proactive yield: if another Mac app opens standard Mic Pro audio while HD Monitor is streaming,
+        // close HD stream immediately so the transmitter never deadlocks between both modes.
+        if !opening, packetCount > 0 {
+            let usage = PowerMonitor.usage(maxAge: 0.25)
+            if (usage["mic_input_running"] as? Bool) == true {
+                let clients = (usage["active_input_client_names"] as? [String]) ?? []
+                let who = clients.isEmpty ? "another app" : clients.joined(separator: ", ")
+                stop(error: "HD Live Monitor paused automatically because \(who) started using the microphone.")
+                return
+            }
+            if let lastPkt = lastPacketAt, Date().timeIntervalSince(lastPkt) >= 1.8 {
+                stop(error: "HD audio stream paused because the microphone switched modes.")
+                return
+            }
+        }
+        // First-frame stall watchdog when another app is already holding standard microphone input open.
         if !opening, let started = startedAt, packetCount == 0, Date().timeIntervalSince(started) >= 3.0 {
             let usage = PowerMonitor.usage(maxAge: 0)
             let clients = (usage["active_input_client_names"] as? [String]) ?? []
-            let hfpBusy = (usage["mic_input_running"] as? Bool) == true
-            if hfpBusy {
+            let micBusy = (usage["mic_input_running"] as? Bool) == true
+            if micBusy {
                 let who = clients.isEmpty ? "another app" : clients.joined(separator: ", ")
-                stop(error: "No 48 kHz LC3 frames received — \(who) is holding classic Bluetooth HFP open. Switch that app off Mic Pro HFP (or route via BlackHole 2ch) and retry.")
+                stop(error: "Microphone is active in \(who). Pause audio in \(who) first, then start HD Monitor.")
             } else {
-                stop(error: "No 48 kHz LC3 frames received within 3s — wake packet acknowledged but TX did not stream LC3.")
+                stop(error: "Microphone didn't start HD streaming. Try reconnecting Bluetooth.")
             }
             return
         }
@@ -289,6 +316,7 @@ final class LC3AudioSession: NSObject, IOBluetoothRFCOMMChannelDelegate {
     }
 
     private func startAudioEngine(outputDeviceID: AudioDeviceID?) throws {
+        stopAudioEngine()
         let engine = AVAudioEngine()
         if let devID = outputDeviceID, let audioUnit = engine.outputNode.audioUnit {
             var targetID = devID
@@ -301,7 +329,7 @@ final class LC3AudioSession: NSObject, IOBluetoothRFCOMMChannelDelegate {
                 UInt32(MemoryLayout<AudioDeviceID>.size)
             )
             if status != noErr {
-                throw AudioRoutingError(message: "Could not route 48 kHz monitor to selected output device (\(status))")
+                throw AudioRoutingError(message: "Could not route monitor audio to the selected output device.")
             }
         }
         let node = AVAudioPlayerNode()
@@ -315,9 +343,36 @@ final class LC3AudioSession: NSObject, IOBluetoothRFCOMMChannelDelegate {
         self.audioEngine = engine
         self.playerNode = node
         self.playbackFormat = format
+        self.configChangeObserver = NotificationCenter.default.addObserver(
+            forName: .AVAudioEngineConfigurationChange,
+            object: engine,
+            queue: .main
+        ) { [weak self] _ in
+            self?.restartAudioEngineIfNeeded()
+        }
+    }
+
+    private func restartAudioEngineIfNeeded() {
+        guard active, monitorEnabled, !engineRestartInFlight else { return }
+        engineRestartInFlight = true
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.08) { [weak self] in
+            guard let self = self else { return }
+            self.engineRestartInFlight = false
+            guard self.active, self.monitorEnabled else { return }
+            do {
+                try self.startAudioEngine(outputDeviceID: self.selectedOutputDeviceID)
+                self.probe?.log("LC3 48kHz: restarted AVAudioEngine after audio route/configuration change")
+            } catch {
+                self.probe?.log("LC3 48kHz: AVAudioEngine restart error: \(error.localizedDescription)")
+            }
+        }
     }
 
     private func stopAudioEngine() {
+        if let obs = configChangeObserver {
+            NotificationCenter.default.removeObserver(obs)
+            configChangeObserver = nil
+        }
         playerNode?.stop()
         audioEngine?.stop()
         playerNode = nil
@@ -326,6 +381,10 @@ final class LC3AudioSession: NSObject, IOBluetoothRFCOMMChannelDelegate {
     }
 
     private func schedulePlayback(samples: [Int16]) {
+        if let engine = audioEngine, !engine.isRunning {
+            restartAudioEngineIfNeeded()
+            return
+        }
         guard let node = playerNode, let fmt = playbackFormat,
               let buffer = AVAudioPCMBuffer(pcmFormat: fmt, frameCapacity: AVAudioFrameCount(samples.count)),
               let chData = buffer.floatChannelData else { return }
@@ -375,6 +434,7 @@ final class LC3AudioSession: NSObject, IOBluetoothRFCOMMChannelDelegate {
                     else if reading.subcommand == 0x13 { self.lastBatteryPercent = reading.value }
                 case .audio(let packet):
                     self.packetCount += 1
+                    self.lastPacketAt = Date()
                     var packetSamples: [Int16] = []
                     packetSamples.reserveCapacity(packet.frames.count * decoder.frameSamples)
                     for frame in packet.frames {

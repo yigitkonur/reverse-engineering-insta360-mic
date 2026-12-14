@@ -5,6 +5,7 @@ struct SwiftUIEInkStudioView: View {
     @Bindable var store: MicProStore
     @State private var isDropTargeted = false
     @State private var showUploadConfirm = false
+    @State private var showWorkerConfig = false
 
     var body: some View {
         HStack(spacing: 0) {
@@ -77,7 +78,7 @@ struct SwiftUIEInkStudioView: View {
                 .overlay(
                     RoundedRectangle(cornerRadius: 16)
                         .strokeBorder(
-                            isDropTargeted ? Color.accentColor : Color.primary.opacity(0.08),
+                            isDropTargeted ? Color.accentColor : Color(nsColor: .separatorColor).opacity(0.55),
                             style: StrokeStyle(lineWidth: isDropTargeted ? 2 : 1, dash: isDropTargeted ? [6] : [])
                         )
                 )
@@ -187,7 +188,7 @@ struct SwiftUIEInkStudioView: View {
 
     private var photoInspectorForm: some View {
         Form {
-            Section("Image & 6-Color E-Ink Palette") {
+            Section("Image & 6-Color Palette") {
                 Picker("Scale Fit", selection: $store.einkFit) {
                     Text("Contain").tag(WallpaperRenderOptions.Fit.contain)
                     Text("Cover").tag(WallpaperRenderOptions.Fit.cover)
@@ -224,7 +225,7 @@ struct SwiftUIEInkStudioView: View {
                 }
             }
 
-            Section("Crisp Text Banner (Zero-Speckle Overlay)") {
+            Section("Text Label") {
                 TextField("Banner Text", text: $store.einkBannerText, prompt: Text("e.g. ON AIR"))
                     .onChange(of: store.einkBannerText) { _, _ in store.rerenderWallpaper() }
 
@@ -251,7 +252,7 @@ struct SwiftUIEInkStudioView: View {
 
     private var templatesAndQRForm: some View {
         Form {
-            Section("One-Click Status Badges (Offline, Zero Speckle)") {
+            Section("Status Badges") {
                 LazyVGrid(columns: [GridItem(.adaptive(minimum: 118), spacing: 8)], spacing: 8) {
                     ForEach(WallpaperTemplates.presets) { preset in
                         Button {
@@ -294,7 +295,7 @@ struct SwiftUIEInkStudioView: View {
                 .buttonStyle(.borderedProminent)
             }
 
-            Section("Instant Scannable QR Code (Clip-On Business Card)") {
+            Section("QR Code") {
                 TextField("URL or Text", text: $store.qrPayload, prompt: Text("https://..."))
                 TextField("Caption (optional)", text: $store.qrCaption, prompt: Text("@handle or SCAN ME"))
 
@@ -319,7 +320,7 @@ struct SwiftUIEInkStudioView: View {
 
     private var aiGeneratorForm: some View {
         Form {
-            Section("Prompt-to-E-Ink (Cloudflare Worker · 1 req/min/IP)") {
+            Section("AI Artwork") {
                 TextField("Describe your E-Ink art", text: $store.aiPrompt, prompt: Text("e.g. minimalist cyberpunk cat with headphones"))
 
                 HStack(spacing: 6) {
@@ -375,14 +376,16 @@ struct SwiftUIEInkStudioView: View {
                 }
             }
 
-            Section("Cloudflare Worker Proxy Configuration") {
-                TextField("Worker URL", text: $store.aiWorkerURL, prompt: Text("https://micpro-eink-ai.<account>.workers.dev"))
-                    .onSubmit { store.saveAIWorkerURL() }
-                    .onChange(of: store.aiWorkerURL) { _, _ in store.saveAIWorkerURL() }
+            Section {
+                DisclosureGroup("Custom Proxy Endpoint", isExpanded: $showWorkerConfig) {
+                    TextField("Endpoint URL", text: $store.aiWorkerURL, prompt: Text("https://micpro-eink-ai.<account>.workers.dev"))
+                        .onSubmit { store.saveAIWorkerURL() }
+                        .onChange(of: store.aiWorkerURL) { _, _ in store.saveAIWorkerURL() }
 
-                Text("Upstream credentials live strictly inside your Cloudflare Worker secret (wrangler secret put IMAGE_API_KEY) — never inside the Mac app. The Worker enforces 1 request/minute per IP.")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
+                    Text("Credentials stay inside your Cloudflare Worker secret — never inside the Mac app. Limited to 1 generation per minute per IP.")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
             }
 
             verifiedBackupsSection

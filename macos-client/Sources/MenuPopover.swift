@@ -24,9 +24,10 @@ final class MenuPopover {
             }
         )
         let hosting = NSHostingController(rootView: rootView)
+        hosting.sizingOptions = .preferredContentSize
         popover.behavior = .transient
+        popover.animates = true
         popover.contentViewController = hosting
-        popover.contentSize = NSSize(width: 364, height: 486)
     }
 
     func update(probe: Probe) {

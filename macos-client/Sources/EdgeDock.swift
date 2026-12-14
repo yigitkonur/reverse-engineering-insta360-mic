@@ -222,10 +222,13 @@ final class EdgeDock: NSObject, NSMenuDelegate {
     }
     private func apply(){if intent.revealed || always {if handle.isVisible{handle.orderOut(nil)};if !rail.isVisible {rail.orderFrontRegardless()}} else {if rail.isVisible{rail.orderOut(nil)};if card.isVisible{card.orderOut(nil)};if !handle.isVisible {handle.orderFrontRegardless()}}}
     func refresh(){
-        guard let probe=probe,menuTracking==0 else{return};battery.stringValue=probe.batteryLevel.map{(probe.currentBatteryPower?.info.powerType == 1 ? "⚡" : "")+"\($0)%"} ?? "—";quota.stringValue=probe.codexQuota.summary
-        grip.batteryText=battery.stringValue+(probe.batteryIsCached && probe.batteryLevel != nil ? "*" : "");grip.quotaText=quota.stringValue
+        guard let probe=probe,menuTracking==0 else{return}
+        let effectiveBattery = probe.currentBatteryPower?.info.percent ?? probe.batteryLevel
+        let isLivePort10 = probe.currentBatteryPower != nil
+        battery.stringValue=effectiveBattery.map{(probe.currentBatteryPower?.info.powerType == 1 ? "⚡" : "")+"\($0)%"} ?? "—";quota.stringValue=probe.codexQuota.summary
+        grip.batteryText=battery.stringValue+(!isLivePort10 && probe.batteryIsCached && effectiveBattery != nil ? "*" : "");grip.quotaText=quota.stringValue
         let connected=SystemBattery.device()?.isConnected()==true,recording=probe.currentRecording==true
-        grip.batteryRemaining=connected && !probe.batteryIsCached ? probe.batteryLevel.map{Double($0)} : nil
+        grip.batteryRemaining=connected && (isLivePort10 || !probe.batteryIsCached) ? effectiveBattery.map{Double($0)} : nil
         grip.quotaRemaining=probe.codexQuota.snapshot?.stale()==false ? probe.codexQuota.snapshot?.windows.first?.remaining : nil;let artwork="\(grip.batteryText)|\(grip.quotaText)|\(grip.batteryRemaining ?? -1)|\(grip.quotaRemaining ?? -1)"
         if artwork != lastArtwork{lastArtwork=artwork;grip.needsDisplay=true}
         grip.setAccessibilityLabel("Mic battery \(grip.batteryText), \(probe.chargingLabel), Codex quota remaining \(grip.quotaText). Top bar shows battery, bottom bar shows quota; hover to expand, drag vertically to reposition. Gray indicates unknown or stale; asterisk indicates cached value.")
@@ -237,7 +240,7 @@ final class EdgeDock: NSObject, NSMenuDelegate {
         for view in [input,output,inputLabel,outputLabel] {view.isHidden=isQuota}
         title.stringValue=isQuota ? "Codex" : "Mic Pro";connection.stringValue=isQuota ? (probe.codexQuota.snapshot == nil ? (probe.codexQuota.reading ? "Reading…" : "Disconnected") : probe.codexQuota.snapshot?.stale()==true ? "Stale" : "Live Quota") : probe.handoffSuppressed ? (UserDefaults.standard.bool(forKey:"meetingModeRequested") ? "Pending Mode" : "Paused") : probe.dockConnectRequested ? "Connecting" : device.connected ? "Connected" : "Disconnected"
         charging.isHidden=isQuota;charging.stringValue=probe.chargingLabel;charging.textColor=probe.currentBatteryPower?.info.powerType == 1 ? MicStyle.green : MicStyle.muted;charging.toolTip=probe.chargingTooltip
-        value.stringValue=isQuota ? probe.codexQuota.summary : (probe.batteryLevel.map{"\($0)%"} ?? "—");open.title=isQuota ? "Quota Details" : device.connected ? "Device Details" : probe.dockConnectRequested ? "Connecting…" : "Connect Mic Pro Bluetooth";open.isEnabled=isQuota || !probe.dockConnectRequested
+        value.stringValue=isQuota ? probe.codexQuota.summary : (effectiveBattery.map{"\($0)%"} ?? "—");open.title=isQuota ? "Quota Details" : device.connected ? "Device Details" : probe.dockConnectRequested ? "Connecting…" : "Connect Mic Pro Bluetooth";open.isEnabled=isQuota || !probe.dockConnectRequested
         let ch:CGFloat=compact ? 294 : 352,cw:CGFloat=compact ? 256 : 284
         details.frame=isQuota ? NSRect(x:16,y:90,width:cw-32,height:ch-190) : NSRect(x:16,y:ch-144,width:cw-32,height:52)
         disconnect.title=probe.meetingModeSession != nil ? "Switching…" : "Tencent Meeting Rec"

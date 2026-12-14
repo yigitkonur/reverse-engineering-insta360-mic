@@ -56,17 +56,33 @@ extension Probe {
         recordingReader?.startTelemetry { [weak self] plan in
             guard let self = self else { return }
             if let common = plan?.common, let more = plan?.more {
-                self.latestCommon = common; self.latestMore = more
+                self.consecutiveTelemetryTimeouts = 0
+                let needsFullMetadata = !self.authorized || self.firmwareVersion == nil || self.autoDeleteAfterTransfer == nil
+                self.authorized = true
+                if let id = plan?.identity { self.identity = id }
+                self.latestCommon = common; self.latestMore = more; self.moreSettings = more
                 self.lastInternalRecording = common[0] == 1; self.lastInternalRecordingAt = Date(); self.telemetryError = nil
                 self.batteryPowerReading = plan?.batteryInfo.map { BatteryPowerReading(info:$0,at:plan?.batteryReadAt ?? Date()) }
                 if let reading = self.batteryPowerReading {
                     self.log("Battery read-only: level=\(reading.info.percent), power_type=\(reading.info.powerType)")
                 }
                 self.refreshBatteryDisplay()
-                if let inv = plan?.wallpaperInventory {
+                if needsFullMetadata {
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { [weak self] in
+                        guard let self = self, !self.deviceTransactionBusy, !self.handoffSuppressed, self.primaryControlAvailable, self.peripheral == nil else { return }
+                        if self.port10Session == nil { self.port10Session = Port10DirectSession(probe: self) }
+                        self.port10Session?.startSettingsGet(id: nil)
+                    }
+                } else if let inv = plan?.wallpaperInventory {
                     self.scheduleAutoSyncWallpaperIfNeeded(inventory: inv)
                 }
-            } else { self.batteryPowerReading = nil; self.telemetryError = "Device status query incomplete" }
+            } else {
+                if SystemBattery.device()?.isConnected() == true && plan?.state == .failed {
+                    self.consecutiveTelemetryTimeouts += 1
+                }
+                self.batteryPowerReading = nil
+                self.telemetryError = "Device status query incomplete"
+            }
             self.lastPowerUIAt = .distantPast; self.updatePowerUI()
         }
     }

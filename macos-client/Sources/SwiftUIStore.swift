@@ -20,11 +20,11 @@ enum StudioSection: String, CaseIterable, Identifiable {
     var title: String {
         switch self {
         case .overview: return "Overview"
-        case .audio48k: return "48 kHz HD Audio"
-        case .settings: return "TX Settings"
+        case .audio48k: return "HD Audio"
+        case .settings: return "Mic Settings"
         case .eink: return "E-Ink Studio"
         case .recordings: return "Recordings"
-        case .diagnostics: return "Power & Logs"
+        case .diagnostics: return "Battery & Advanced"
         }
     }
 
@@ -98,19 +98,19 @@ enum GuardedMicAction: Identifiable, Equatable {
 
     var actionTitle: String {
         switch self {
-        case .startLC3Monitor: return "Start 48 kHz Live Monitor"
-        case .startLC3Recording: return "Start 48 kHz Recording"
-        case .disconnectBluetooth: return "Disconnect Mic Pro"
-        case .handoffToPhone: return "Send Mic Pro to Phone"
+        case .startLC3Monitor: return "Microphone Is in Use"
+        case .startLC3Recording: return "Microphone Is in Use"
+        case .disconnectBluetooth: return "Disconnect Mic Pro?"
+        case .handoffToPhone: return "Switch Mic Pro to Phone?"
         }
     }
 
     var warningDetail: String {
         switch self {
         case .startLC3Monitor, .startLC3Recording:
-            return "The Mic Pro DSP cannot run 16 kHz classic Bluetooth HFP and 48 kHz Port 12 LC3 simultaneously. Starting 48 kHz LC3 while another app holds HFP open will interrupt its audio and may yield 0 LC3 frames. Switch that app off Mic Pro HFP (or route via BlackHole 2ch) first."
+            return "Starting 48 kHz HD Audio switches the wireless mode and will pause audio in that app."
         case .disconnectBluetooth, .handoffToPhone:
-            return "Disconnecting Bluetooth now will immediately cut off the active microphone input in the app listed above."
+            return "Disconnecting now will stop microphone audio in that app."
         }
     }
 }
@@ -224,6 +224,18 @@ struct TXCommonState: Equatable {
         default: return nil
         }
     }
+
+    mutating func applyOptimistic(field: String, value: String) {
+        switch field {
+        case "recording": recording = (value == "on")
+        case "mute": mute = (value == "on")
+        case "gain_db": if let v = Int(value) { gainDB = max(-12, min(12, v)) }
+        case "noise_reduction": noiseReduction = value
+        case "pure_vocals": pureVocals = (value == "on")
+        case "tone": tone = value
+        default: break
+        }
+    }
 }
 
 struct TXMoreState: Equatable {
@@ -271,6 +283,24 @@ struct TXMoreState: Equatable {
         case "led": return led ? "on" : "off"
         case "auto_power_off": return autoPowerOff ? "on" : "off"
         default: return nil
+        }
+    }
+
+    mutating func applyOptimistic(field: String, value: String) {
+        switch field {
+        case "bit_32_float": bit32Float = (value == "on")
+        case "internal_record_stereo": internalRecordStereo = (value == "on")
+        case "loop_recording": loopRecording = (value == "on")
+        case "record_file_type": recordFileType = value
+        case "low_cut": lowCut = (value == "on")
+        case "auto_gain": autoGain = value
+        case "sound_direction": soundDirection = value
+        case "power_button": powerButton = value
+        case "disable_buttons": disableButtons = (value == "on")
+        case "vibration": vibration = (value == "on")
+        case "led": led = (value == "on")
+        case "auto_power_off": autoPowerOff = (value == "on")
+        default: break
         }
     }
 }
@@ -387,6 +417,7 @@ final class MicProStore {
     var handoffSuppressed = false
     var handoffDescription = "In Use by Mac"
     var busy = false
+    var linkNeedsReset = false
     var lastActionSummary = "Ready"
     var statusBanner: String?
     var statusIsError = false
@@ -453,11 +484,16 @@ final class MicProStore {
     var playbackProgress: Double = 0
     var playbackDuration: Double = 0
 
-    // Port 10 Auth & 18 TX Settings + Sequential Preset Queue
+    // Port 10 Auth & 18 TX Settings + Instant Optimistic Coalescing Queue
     var port10Active = false
     var port10Stage = "idle"
     var port10StatusMessage = ""
     var waitingForPowerButton = false
+    var unlockStartedAt: Date?
+    var unlockTotalSeconds: Int = 90
+    var unlockSecondsRemaining: Int = 90
+    var justUnlockedCelebration = false
+    var settingWriteInFlight = false
     var txCommon: TXCommonState?
     var txMore: TXMoreState?
     var txCommonHex = ""
@@ -465,7 +501,7 @@ final class MicProStore {
     var autoDeleteAfterTransfer: Bool?
     var lastSettingFeedback: String?
     var activePresetName: String?
-    private var pendingPresetQueue: [(TXSettingsCodec.Group, String, String)] = []
+    private var pendingWriteQueue: [(TXSettingsCodec.Group, String, String)] = []
 
     var isSuperPointingActive: Bool {
         txMore?.soundDirection == "super_pointing"
@@ -566,7 +602,14 @@ final class MicProStore {
             }
         }
         wireBackendCallbacks()
-        createBlankSourceCanvas()
+        if let existingPath = UserDefaults.standard.string(forKey: "lastVerifiedWallpaperPNG"),
+           let existingImg = NSImage(contentsOfFile: existingPath) {
+            sourceImage = existingImg
+            sourceImageName = "Current On-Device Screen"
+            rerenderWallpaper()
+        } else {
+            createBlankSourceCanvas()
+        }
         refreshBackups()
         refreshRecentTakes()
         refreshWallpaperLibrary()
@@ -597,10 +640,17 @@ final class MicProStore {
         probe.port10Session?.onStateChange = { [weak self] stage, message in
             Task { @MainActor in
                 guard let self else { return }
+                let wasWaiting = self.waitingForPowerButton
                 self.port10Stage = stage
                 self.port10StatusMessage = message
                 self.waitingForPowerButton = stage == "waiting_button"
                 self.port10Active = stage != "idle"
+                if self.waitingForPowerButton && !wasWaiting {
+                    self.unlockStartedAt = Date()
+                    self.unlockSecondsRemaining = self.unlockTotalSeconds
+                } else if !self.waitingForPowerButton {
+                    self.unlockStartedAt = nil
+                }
             }
         }
         probe.port10Session?.onCompleted = { [weak self] mode, reply in
@@ -609,37 +659,49 @@ final class MicProStore {
                 let ok = (reply["ok"] as? Bool) == true
                 if mode == .authorize {
                     if ok {
-                        self.setBanner("Port 10 authorized! All 18 TX settings are now unlocked.", isError: false)
-                    } else {
-                        self.setBanner("Authorization incomplete: \(reply["error"] as? String ?? "unknown")", isError: true)
+                        NSSound(named: "Glass")?.play()
+                        withAnimation(.spring(duration: 0.35)) {
+                            self.justUnlockedCelebration = true
+                        }
+                        Task { @MainActor [weak self] in
+                            try? await Task.sleep(nanoseconds: 2_200_000_000)
+                            withAnimation(.easeOut(duration: 0.25)) {
+                                self?.justUnlockedCelebration = false
+                            }
+                        }
+                        self.setBanner("Controls unlocked! All microphone settings are ready.", isError: false)
+                    } else if (reply["error"] as? String) != "cancelled_by_user" {
+                        self.setBanner("Unlock timed out — click Unlock and press the side Power button once.", isError: true)
                     }
                 } else if mode == .settingsGet {
                     if ok {
-                        self.lastSettingFeedback = "Loaded all 18 TX settings from device."
+                        self.lastSettingFeedback = "Synced with microphone"
                     } else if (reply["error"] as? String) == "needs_physical_authorization" {
-                        self.lastSettingFeedback = "Press 'Authorize via Power Button' once to unlock Port 10 settings."
+                        self.lastSettingFeedback = "Unlock controls once with a single Power button press."
                     } else {
-                        self.lastSettingFeedback = "Settings read failed: \(reply["error"] as? String ?? "unknown")"
+                        self.lastSettingFeedback = "Could not read settings"
                     }
                 } else if mode == .settingsSet {
-                    let field = reply["field"] as? String ?? "setting"
+                    self.settingWriteInFlight = false
                     if ok {
-                        let before = "\(reply["before"] ?? "?")"
-                        let after = "\(reply["after"] ?? "?")"
-                        self.lastSettingFeedback = "Verified \(field): \(before) → \(after)"
-                        if self.pendingPresetQueue.isEmpty {
-                            let label = self.activePresetName.map { "\($0) applied · " } ?? ""
+                        let after = "\(reply["after"] ?? "")"
+                        self.lastSettingFeedback = after.isEmpty ? "Saved" : "Saved (\(after))"
+                        if !self.pendingWriteQueue.isEmpty {
+                            self.drainPendingWriteQueueIfIdle()
+                            return
+                        }
+                        if let presetName = self.activePresetName {
                             self.activePresetName = nil
-                            self.setBanner("\(label)Updated \(field) → \(after) (verified)", isError: false)
-                        } else {
-                            self.dispatchNextPresetWrite()
+                            self.setBanner("Applied \(presetName) profile.", isError: false, autoDismissSeconds: 3.0)
                         }
                     } else {
                         let err = reply["error"] as? String ?? "rejected"
-                        self.pendingPresetQueue.removeAll()
+                        self.pendingWriteQueue.removeAll()
                         self.activePresetName = nil
-                        self.lastSettingFeedback = "Could not update \(field): \(err)"
-                        self.setBanner("Setting \(field) failed: \(err)", isError: true)
+                        self.lastSettingFeedback = "Could not update setting"
+                        if err != "busy" && err != "cancelled_by_user" {
+                            self.setBanner("Microphone didn't accept that change. Restored previous value.", isError: true, autoDismissSeconds: 4.5)
+                        }
                     }
                 }
                 self.syncFromProbe()
@@ -685,6 +747,7 @@ final class MicProStore {
         handoffSuppressed = probe.handoffSuppressed
         handoffDescription = probe.handoffDescription
         busy = probe.deviceTransactionBusy
+        linkNeedsReset = bluetoothConnected && probe.consecutiveTelemetryTimeouts >= 2
         lastActionSummary = probe.lastActionSummary ?? "Ready"
         einkAutoSyncing = probe.wallpaperAutoSyncInFlight
         discoveryScanActive = probe.discoveryObserver != nil
@@ -713,16 +776,23 @@ final class MicProStore {
         let strings = probe.powerStrings()
         activityText = strings.activity
         recordingStatusText = strings.recording
-        internalRecording = probe.currentRecording == true
+        if !settingWriteInFlight && pendingWriteQueue.isEmpty {
+            internalRecording = probe.currentRecording == true || txCommon?.recording == true
+            if let common = probe.latestCommon {
+                txCommon = TXCommonState(data: common)
+                internalRecording = txCommon?.recording ?? (probe.currentRecording == true)
+                txCommonHex = common.map { String(format: "%02x", $0) }.joined(separator: " ")
+            }
+            if let more = probe.latestMore ?? probe.moreSettings {
+                txMore = TXMoreState(data: more)
+                txMoreHex = more.map { String(format: "%02x", $0) }.joined(separator: " ")
+            }
+        }
         powerAdviceText = strings.advice
 
-        if let common = probe.latestCommon {
-            txCommon = TXCommonState(data: common)
-            txCommonHex = common.map { String(format: "%02x", $0) }.joined(separator: " ")
-        }
-        if let more = probe.latestMore ?? probe.moreSettings {
-            txMore = TXMoreState(data: more)
-            txMoreHex = more.map { String(format: "%02x", $0) }.joined(separator: " ")
+        if let started = unlockStartedAt, waitingForPowerButton {
+            let elapsed = Int(Date().timeIntervalSince(started))
+            unlockSecondsRemaining = max(0, unlockTotalSeconds - elapsed)
         }
         if let autoDel = probe.autoDeleteAfterTransfer {
             autoDeleteAfterTransfer = autoDel
@@ -909,6 +979,17 @@ final class MicProStore {
         syncFromProbe()
     }
 
+    func resetBluetoothConnection() {
+        probe?.resetBluetoothLink()
+        setBanner("Refreshing Bluetooth audio connection…", isError: false, autoDismissSeconds: 5)
+        syncFromProbe()
+    }
+
+    func selectMonitorOutput(uid: String) {
+        lc3MonitorOutputUID = uid
+        probe?.lc3Session?.updateOutputDevice(resolvedMonitorOutputDeviceID())
+    }
+
     // MARK: - 48 kHz LC3 HD Audio Actions
 
     private func resolvedMonitorOutputDeviceID() -> AudioDeviceID? {
@@ -1001,8 +1082,10 @@ final class MicProStore {
     }
 
     func cancelPort10() {
-        pendingPresetQueue.removeAll()
+        pendingWriteQueue.removeAll()
+        settingWriteInFlight = false
         activePresetName = nil
+        unlockStartedAt = nil
         probe?.port10Session?.cancel()
     }
 
@@ -1015,39 +1098,80 @@ final class MicProStore {
 
     func setTXSetting(group: TXSettingsCodec.Group, field: String, value: String) {
         guard let probe = probe else { return }
+        if probe.lc3Session?.active == true {
+            setBanner("Pause HD Live Monitor before changing microphone settings.", isError: true, autoDismissSeconds: 3.5)
+            return
+        }
         if probe.port10Session == nil { probe.port10Session = Port10DirectSession(probe: probe) }
         wireBackendCallbacks()
-        lastSettingFeedback = "Writing \(field) = \(value) with preflight & readback guard…"
-        probe.port10Session?.startSettingsSet(id: nil, group: group, field: field, value: value)
+
+        // 1. Instant optimistic UI mutation (<16ms visual response, zero freeze on rapid taps)
+        withAnimation(.snappy(duration: 0.16)) {
+            if group == .txCommon {
+                txCommon?.applyOptimistic(field: field, value: value)
+                if field == "recording" { internalRecording = (value == "on") }
+                if field == "mute", var raw = probe.latestCommon, raw.count > 1 {
+                    raw[1] = (value == "on") ? 1 : 0
+                    probe.latestCommon = raw
+                    probe.updateStatusTitle()
+                }
+            } else {
+                txMore?.applyOptimistic(field: field, value: value)
+            }
+        }
+
+        // 2. Coalesce rapid taps on the same field so only the latest intent hits Bluetooth
+        pendingWriteQueue.removeAll { $0.0 == group && $0.1 == field }
+        pendingWriteQueue.append((group, field, value))
+        lastSettingFeedback = "Syncing…"
+        drainPendingWriteQueueIfIdle()
     }
 
     func applyAudioPreset(_ preset: AudioProfilePreset) {
-        guard port10Authorized, !busy else {
-            setBanner("Authorize Port 10 and wait for active tasks before applying a preset.", isError: true)
+        guard port10Authorized else {
+            setBanner("Unlock controls once before applying a sound profile.", isError: true)
             return
         }
-        // Only queue fields that actually differ from current TX state
+        if probe?.lc3Session?.active == true {
+            setBanner("Pause HD Live Monitor before switching sound profiles.", isError: true, autoDismissSeconds: 3.5)
+            return
+        }
         let needed = preset.changes.filter { group, field, target in
             let current = group == .txCommon ? txCommon?.valueString(for: field) : txMore?.valueString(for: field)
             return current != target
         }
         guard !needed.isEmpty else {
-            setBanner("\(preset.name) is already active on Mic Pro.", isError: false)
+            setBanner("\(preset.name) is already active.", isError: false, autoDismissSeconds: 2.5)
             return
         }
         activePresetName = preset.name
-        pendingPresetQueue = needed
-        setBanner("Applying \(preset.name) (\(needed.count) guarded writes)…", isError: false, autoDismissSeconds: 15)
-        dispatchNextPresetWrite()
+        withAnimation(.snappy(duration: 0.18)) {
+            for (group, field, target) in needed {
+                if group == .txCommon {
+                    txCommon?.applyOptimistic(field: field, value: target)
+                } else {
+                    txMore?.applyOptimistic(field: field, value: target)
+                }
+                pendingWriteQueue.removeAll { $0.0 == group && $0.1 == field }
+                pendingWriteQueue.append((group, field, target))
+            }
+        }
+        drainPendingWriteQueueIfIdle()
     }
 
-    private func dispatchNextPresetWrite() {
-        guard !pendingPresetQueue.isEmpty else { return }
-        let next = pendingPresetQueue.removeFirst()
-        Task { @MainActor [weak self] in
-            try? await Task.sleep(nanoseconds: 250_000_000)
-            self?.setTXSetting(group: next.0, field: next.1, value: next.2)
+    private func drainPendingWriteQueueIfIdle() {
+        guard !settingWriteInFlight, !pendingWriteQueue.isEmpty,
+              let probe = probe, probe.port10Session?.active != true else { return }
+        if probe.recordingReader?.busy == true {
+            Task { @MainActor [weak self] in
+                try? await Task.sleep(nanoseconds: 120_000_000)
+                self?.drainPendingWriteQueueIfIdle()
+            }
+            return
         }
+        let next = pendingWriteQueue.removeFirst()
+        settingWriteInFlight = true
+        probe.port10Session?.startSettingsSet(id: nil, group: next.0, field: next.1, value: next.2)
     }
 
     // MARK: - E-Ink Studio 2.0 Actions

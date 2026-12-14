@@ -33,6 +33,8 @@ class Probe: NSObject, NSApplicationDelegate, CBCentralManagerDelegate, CBPeriph
     var recordingReader: InteractiveSerialTest?
     var lastTelemetryAttempt = Date.distantPast
     var telemetryError: String?
+    var consecutiveTelemetryTimeouts = 0
+    private var signalSources: [DispatchSourceSignal] = []
     var latestCommon: Data?
     var latestMore: Data?
     var firmwareVersion: String?
@@ -120,6 +122,7 @@ class Probe: NSObject, NSApplicationDelegate, CBCentralManagerDelegate, CBPeriph
         } else { try? Data(line.utf8).write(to: logURL) }
     }
     func applicationDidFinishLaunching(_ notification: Notification) {
+        installCleanExitSignalHandlers()
         for name in ["logs","backups","recordings"] {try? FileManager.default.createDirectory(at:DeviceConfig.dataDirectory.appendingPathComponent(name),withIntermediateDirectories:true,attributes:[.posixPermissions:0o700])}
         setupAudioMenu()
         codexQuota.didUpdate = { [weak self] in guard let self=self else{return};Task { @MainActor in self.controlPanel?.update(probe:self);self.menuPopover?.update(probe:self) } };codexQuota.refresh()
@@ -684,6 +687,8 @@ class Probe: NSObject, NSApplicationDelegate, CBCentralManagerDelegate, CBPeriph
     }
     @objc func toggleBluetooth() {
         guard !handoffSuppressed else { lastActionSummary="Click Return to Mac first"; return }
+        lc3Session?.stop()
+        port10Session?.closeWarmChannel()
         guard !bluetoothOperation, settingsPhase == nil, pending.isEmpty, let device = SystemBattery.device() else { return }
         let disconnect = device.isConnected()
         bluetoothOperation = true; bluetoothResult = nil
@@ -724,6 +729,7 @@ class Probe: NSObject, NSApplicationDelegate, CBCentralManagerDelegate, CBPeriph
                 if !disconnect { UserDefaults.standard.removeObject(forKey:"meetingModeRequested");self.replyMacReturn(success:true) }
                 self.dockConnectRequested=false; self.bluetoothOperation = false; self.bluetoothResult = nil
                 self.log(disconnect ? "Mic Pro Bluetooth disconnected" : "Mic Pro Bluetooth connected; select microphone in Input menu")
+                if !disconnect { self.consecutiveTelemetryTimeouts = 0 }
                 self.refreshBatteryDisplay()
             } else if attempt < 9 {
                 self.verifyBluetoothOperation(disconnect: disconnect, result: result, attempt: attempt + 1)
@@ -752,7 +758,46 @@ class Probe: NSObject, NSApplicationDelegate, CBCentralManagerDelegate, CBPeriph
         let menu=NSMenu();addAudioChoices(to:menu);menu.popUp(positioning:nil,at:NSPoint(x:0,y:sender.bounds.height),in:sender)
     }
     @objc func showDiagnostic() { window.makeKeyAndOrderFront(nil); NSApp.activate(ignoringOtherApps: true) }
-    func applicationWillTerminate(_ notification: Notification) { meetingModeSession?.cancel();panelShortcut=nil;edgeDock=nil }
+    func teardownAllChannels() {
+        lc3Session?.stop()
+        port10Session?.cancel()
+        port10Session?.closeWarmChannel()
+        interactiveTest?.close()
+        recordingReader?.close()
+        meetingModeSession?.cancel()
+    }
+    private func installCleanExitSignalHandlers() {
+        for sig in [SIGTERM, SIGINT] {
+            signal(sig, SIG_IGN)
+            let src = DispatchSource.makeSignalSource(signal: sig, queue: .main)
+            src.setEventHandler { [weak self] in
+                self?.teardownAllChannels()
+                exit(0)
+            }
+            src.resume()
+            signalSources.append(src)
+        }
+    }
+    func resetBluetoothLink() {
+        teardownAllChannels()
+        guard let device = SystemBattery.device(), !bluetoothOperation else { return }
+        consecutiveTelemetryTimeouts = 0
+        if !device.isConnected() {
+            bluetoothOperation = true
+            performClassicConnection(device, disconnect: false, source: "reset-link")
+            return
+        }
+        bluetoothOperation = true
+        log("Resetting Bluetooth audio link to clear unresponsive channel…")
+        DispatchQueue.global(qos: .userInitiated).async { [weak self] in
+            _ = device.closeConnection()
+            Thread.sleep(forTimeInterval: 1.4)
+            DispatchQueue.main.async {
+                self?.performClassicConnection(device, disconnect: false, source: "reset-link")
+            }
+        }
+    }
+    func applicationWillTerminate(_ notification: Notification) { teardownAllChannels();panelShortcut=nil;edgeDock=nil }
     @objc func quitApp() { NSApp.terminate(nil) }
 
 }

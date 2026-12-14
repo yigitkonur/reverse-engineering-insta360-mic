@@ -85,6 +85,12 @@ struct SwiftUIRecordingsView: View {
             transferFooter
         }
         .navigationTitle("Recordings")
+        .onAppear {
+            if store.usbVolumeName != nil && store.recordings.isEmpty && !store.recordingTransferActive {
+                store.recordingTransport = "usb"
+                store.refreshRecordings()
+            }
+        }
     }
 
     private var controlsBar: some View {
@@ -149,7 +155,7 @@ struct SwiftUIRecordingsView: View {
                     store.refreshRecordings()
                 }
                 .buttonStyle(.borderedProminent)
-                .disabled(store.recordingTransferActive)
+                .disabled(store.recordingTransferActive || (!store.primaryControlAvailable && store.usbVolumeName == nil && store.recordingTransport != "usb"))
             }
             Spacer()
         }
