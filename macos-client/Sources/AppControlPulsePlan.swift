@@ -6,6 +6,8 @@ final class AppControlPulsePlan {
     let kind: Kind
     let group: UInt16
     let ledHold: TimeInterval
+    let cycles: Int
+    private(set) var completedCycles = 0
     private(set) var resumeAt: Date?
     enum State: Equatable { case guardRead, change, verifyChange, restoreGuard, restore, verifyRestore, ready, failed }
     private(set) var state: State = .guardRead
@@ -19,15 +21,15 @@ final class AppControlPulsePlan {
     private var pending: (UInt16, UInt16)?
     private var changeACK = false
     private var restoreACK = false
-    init(identity: Data, original: Data, kind: Kind = .noise, ledHold: TimeInterval = 0.4) throws {
-        guard identity.count == 32, ledHold.isFinite, (0.2...3).contains(ledHold) else { throw ProtocolError.invalidSettings }
-        self.identity = identity; self.original = original; self.kind = kind; self.ledHold = ledHold
+    init(identity: Data, original: Data, kind: Kind = .noise, ledHold: TimeInterval = 0.4, cycles: Int = 1) throws {
+        guard identity.count == 32, ledHold.isFinite, (0.12...3).contains(ledHold), (1...6).contains(cycles) else { throw ProtocolError.invalidSettings }
+        self.identity = identity; self.original = original; self.kind = kind; self.ledHold = ledHold; self.cycles = kind == .led ? cycles : 1
         group = kind == .noise ? 0x1000 : 0x1012
         if kind == .noise { proposed = try noiseFeedbackSnapshot(original) }
         else { proposed = try moreToggleSnapshot(original, field: .led, enabled: original.count == 12 && original[10] == 0) }
     }
     func nextRequest(now: Date = Date()) -> Data? {
-        if let resumeAt = resumeAt, state == .restoreGuard, now < resumeAt { return nil }
+        if let resumeAt = resumeAt, (state == .restoreGuard || state == .guardRead), now < resumeAt { return nil }
         guard pending == nil, state != .ready, state != .failed else { return nil }
         let writing = state == .change || state == .restore
         let command: UInt16 = writing ? 0x1015 : 0x1014
@@ -56,6 +58,7 @@ final class AppControlPulsePlan {
         switch state {
         case .guardRead:
             guard values == original else { fail("Settings modified externally; pulse canceled"); return }
+            resumeAt = nil
             state = .change
         case .verifyChange:
             if values == original { restored = true; fail("Settings unchanged; pulse not confirmed"); return }
@@ -68,7 +71,17 @@ final class AppControlPulsePlan {
         case .verifyRestore:
             guard values == original else { fail("Original settings restore unconfirmed"); return }
             restored = true
-            if changeACK && restoreACK { state = .ready }
+            completedCycles += 1
+            if changeACK && restoreACK {
+                if completedCycles < cycles {
+                    changeACK = false
+                    restoreACK = false
+                    state = .guardRead
+                    resumeAt = now.addingTimeInterval(ledHold)
+                } else {
+                    state = .ready
+                }
+            }
             else { fail("Original settings restored on readback, but write ACK was incomplete") }
         default: break
         }

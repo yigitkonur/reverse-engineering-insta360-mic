@@ -9,6 +9,11 @@ struct SwiftUIAudio48kView: View {
         ScrollView {
             VStack(alignment: .leading, spacing: 18) {
                 explainerHeader
+
+                if store.isMicActiveInOtherApp {
+                    hfpConflictWarningCard
+                }
+
                 liveMeterCard
 
                 HStack(alignment: .top, spacing: 16) {
@@ -61,6 +66,28 @@ struct SwiftUIAudio48kView: View {
         )
     }
 
+    private var hfpConflictWarningCard: some View {
+        HStack(spacing: 12) {
+            Image(systemName: "exclamationmark.shield.fill")
+                .font(.title2)
+                .foregroundStyle(.orange)
+            VStack(alignment: .leading, spacing: 3) {
+                Text("Classic Bluetooth HFP Busy: \(store.activeMicClientSummary)")
+                    .font(.subheadline.weight(.semibold))
+                Text("The Mic Pro TX DSP cannot run 16 kHz HFP and 48 kHz Port 12 LC3 at the same time. Pause \(store.activeMicClientSummary) (or switch its input to BlackHole 2ch) before starting 48 kHz recording/monitoring so frames stream cleanly without dropping audio.")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            }
+            Spacer()
+        }
+        .padding(14)
+        .background(Color.orange.opacity(0.11), in: RoundedRectangle(cornerRadius: 12))
+        .overlay(
+            RoundedRectangle(cornerRadius: 12)
+                .strokeBorder(Color.orange.opacity(0.35), lineWidth: 1)
+        )
+    }
+
     private var liveMeterCard: some View {
         VStack(alignment: .leading, spacing: 12) {
             HStack {
@@ -78,10 +105,10 @@ struct SwiftUIAudio48kView: View {
                 if store.lc3Active {
                     Text(elapsedLabel)
                         .font(.subheadline.weight(.semibold).monospacedDigit())
-                        .foregroundStyle(store.lc3Mode == .recording ? .red : .green)
+                        .foregroundStyle(store.lc3Mode == .recording ? Color.red : Color.green)
                 }
-                if let sppBatt = store.sppBatteryPercent {
-                    Label("SPP Battery \(sppBatt)%", systemImage: "battery.75")
+                if let batt = store.batteryPercent {
+                    Label("TX Battery \(batt)%", systemImage: "battery.75")
                         .font(.caption.monospacedDigit())
                         .foregroundStyle(.secondary)
                         .padding(.horizontal, 8)
@@ -99,7 +126,6 @@ struct SwiftUIAudio48kView: View {
                 }
             }
 
-            // 48-bar live dBFS waveform strip
             Canvas { context, size in
                 let bars = store.lc3LevelHistory
                 let count = max(1, bars.count)
@@ -155,7 +181,7 @@ struct SwiftUIAudio48kView: View {
         VStack(alignment: .leading, spacing: 12) {
             Label("Record & Listen (48 kHz WAV)", systemImage: "record.circle")
                 .font(.headline)
-            Text("Talk into the Mic Pro TX and play the decoded 48 kHz WAV right back to verify voice clarity vs standard macOS 16 kHz HFP.")
+            Text("Talk into the Mic Pro TX and play the decoded 48 kHz WAV right back. Empty 0-frame files are automatically discarded.")
                 .font(.caption)
                 .foregroundStyle(.secondary)
 
@@ -252,7 +278,7 @@ struct SwiftUIAudio48kView: View {
         VStack(alignment: .leading, spacing: 12) {
             Label("Live Monitor & Virtual Mic Bridge", systemImage: "headphones")
                 .font(.headline)
-            Text("Stream 48 kHz LC3 live to headphones, speakers, or a virtual audio driver (BlackHole 2ch) so Zoom, Meet, Discord, or OBS receive true 48 kHz audio.")
+            Text("Stream 48 kHz LC3 live to headphones, speakers, or BlackHole 2ch so Zoom, Meet, Discord, or Fast Talk receive 48 kHz audio without touching 16 kHz HFP.")
                 .font(.caption)
                 .foregroundStyle(.secondary)
 
@@ -302,7 +328,7 @@ struct SwiftUIAudio48kView: View {
                     VStack(alignment: .leading, spacing: 2) {
                         Text("\(bh.name) Detected!")
                             .font(.caption.weight(.semibold))
-                        Text("Pick it above, start Live Monitor, then select \(bh.name) as your Microphone in Zoom / Meet / OBS.")
+                        Text("Pick it above, start Live Monitor, then choose \(bh.name) as your Microphone in Zoom / Meet / OBS.")
                             .font(.caption2)
                             .foregroundStyle(.secondary)
                     }
@@ -317,9 +343,9 @@ struct SwiftUIAudio48kView: View {
                 }
             } else {
                 VStack(alignment: .leading, spacing: 6) {
-                    Label("Want 48 kHz mic input inside Zoom / Meet / OBS?", systemImage: "info.circle")
+                    Label("Want 48 kHz mic input inside Zoom / Meet / Fast Talk?", systemImage: "info.circle")
                         .font(.caption.weight(.semibold))
-                    Text("macOS does not let user-space apps create a virtual mic without a CoreAudio HAL driver. Install BlackHole 2ch once, route Live Monitor to BlackHole 2ch above, and pick BlackHole 2ch as your mic in any app:")
+                    Text("Install BlackHole 2ch once, route Live Monitor to BlackHole 2ch above, and pick BlackHole 2ch as your microphone — avoiding 16 kHz HFP conflicts completely:")
                         .font(.caption2)
                         .foregroundStyle(.secondary)
                     HStack {
@@ -369,7 +395,7 @@ struct SwiftUIAudio48kView: View {
                     } label: {
                         Image(systemName: isPlaying ? "stop.circle.fill" : "play.circle.fill")
                             .font(.title3)
-                            .foregroundStyle(isPlaying ? .red : .accentColor)
+                            .foregroundStyle(isPlaying ? Color.red : Color.accentColor)
                     }
                     .buttonStyle(.plain)
                     .help(isPlaying ? "Stop playback" : "Play 48 kHz WAV recording")
@@ -422,7 +448,7 @@ struct SwiftUIAudio48kView: View {
     private func capabilityBadge(_ text: String, ok: Bool) -> some View {
         Label(text, systemImage: ok ? "checkmark.circle.fill" : "xmark.circle.fill")
             .font(.caption.weight(.medium))
-            .foregroundStyle(ok ? .green : .red)
+            .foregroundStyle(ok ? Color.green : Color.red)
             .padding(.horizontal, 8)
             .padding(.vertical, 3)
             .background((ok ? Color.green : Color.red).opacity(0.12), in: Capsule())

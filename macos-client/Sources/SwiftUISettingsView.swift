@@ -18,6 +18,24 @@ struct SwiftUISettingsView: View {
                     }
                 }
 
+                if store.port10Authorized {
+                    Section("Quick Audio Profiles") {
+                        HStack(spacing: 8) {
+                            ForEach(AudioProfilePreset.all) { preset in
+                                Button {
+                                    store.applyAudioPreset(preset)
+                                } label: {
+                                    Label(preset.name, systemImage: preset.icon)
+                                        .font(.caption)
+                                }
+                                .buttonStyle(.bordered)
+                                .controlSize(.small)
+                                .disabled(!canWrite)
+                            }
+                        }
+                    }
+                }
+
                 if let common = store.txCommon {
                     Section("Audio & Voice (TX Common · 0x1000)") {
                         Toggle("Onboard Recording", isOn: commonBoolBinding(\.recording, field: "recording"))
@@ -53,7 +71,13 @@ struct SwiftUISettingsView: View {
                             Text("Strong").tag("strong")
                         }
                         .pickerStyle(.segmented)
-                        .disabled(!canWrite)
+                        .disabled(!canWrite || store.isSuperPointingActive)
+
+                        if store.isSuperPointingActive {
+                            Label("AI Noise Reduction is locked by TX firmware while Sound Pickup Direction is 'Super Pointing'.", systemImage: "info.circle")
+                                .font(.caption)
+                                .foregroundStyle(.orange)
+                        }
 
                         Toggle("Pure Vocals", isOn: commonBoolBinding(\.pureVocals, field: "pure_vocals"))
                             .disabled(!canWrite)

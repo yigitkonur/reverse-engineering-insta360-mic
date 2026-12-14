@@ -97,18 +97,27 @@ func saveWallpaperBackup(plan: WallpaperReadPlan, readPlan: AppControlReadPlan, 
 }
 func prepareWallpaperRestore(backup: String, readPlan: AppControlReadPlan) throws -> PreparedWallpaperUpload {
     let directory = URL(fileURLWithPath:backup)
-    guard let info = try JSONSerialization.jsonObject(with:Data(contentsOf:directory.appendingPathComponent("manifest.json"))) as? [String:Any],
-          let recovery = try JSONSerialization.jsonObject(with:Data(contentsOf:directory.appendingPathComponent("restoration-plan.json"))) as? [String:Any] else { throw ProtocolError.invalidSettings }
-    let png = try Data(contentsOf:directory.appendingPathComponent("original.png"));let panel = try Data(contentsOf:directory.appendingPathComponent("original.panel"))
-    let proposed = try Data(contentsOf:directory.appendingPathComponent("proposed.png"))
-    guard let identity = readPlan.identity,let inventory = readPlan.wallpaperInventory,
+    guard let info = try JSONSerialization.jsonObject(with:Data(contentsOf:directory.appendingPathComponent("manifest.json"))) as? [String:Any] else { throw ProtocolError.invalidSettings }
+    let png = try Data(contentsOf:directory.appendingPathComponent("original.png"))
+    let panel = try Data(contentsOf:directory.appendingPathComponent("original.panel"))
+    guard let identity = readPlan.identity, let inventory = readPlan.wallpaperInventory,
           info["identity_hex"] as? String == identity.map({String(format:"%02x",$0)}).joined(),
           info["png_sha256"] as? String == SHA256.hash(data:png).map({String(format:"%02x",$0)}).joined(),
           info["panel_sha256"] as? String == SHA256.hash(data:panel).map({String(format:"%02x",$0)}).joined(),
-          recovery["proposed_png_sha256"] as? String == SHA256.hash(data:proposed).map({String(format:"%02x",$0)}).joined(),
           try decodedWallpaperPanel(png) == panel else { throw ProtocolError.invalidSettings }
     guard inventory.count == 50, inventory[0] == 1, inventory[1..<33] == identity else { throw ProtocolError.invalidSettings }
-    _ = try decodedWallpaperPanel(proposed)
+    // Skip no-op restore if this exact wallpaper is already on the device.
+    guard Data(Insecure.MD5.hash(data:panel)) != inventory.suffix(16) else { throw ProtocolError.invalidSettings }
+    // If an earlier upload prepared restoration-plan.json + proposed.png, still validate them when present.
+    let recoveryURL = directory.appendingPathComponent("restoration-plan.json")
+    let proposedURL = directory.appendingPathComponent("proposed.png")
+    if FileManager.default.fileExists(atPath: recoveryURL.path),
+       FileManager.default.fileExists(atPath: proposedURL.path),
+       let recovery = try? JSONSerialization.jsonObject(with: Data(contentsOf: recoveryURL)) as? [String: Any],
+       let proposed = try? Data(contentsOf: proposedURL) {
+        guard recovery["proposed_png_sha256"] as? String == SHA256.hash(data: proposed).map({ String(format: "%02x", $0) }).joined(),
+              (try? decodedWallpaperPanel(proposed)) != nil else { throw ProtocolError.invalidSettings }
+    }
     return PreparedWallpaperUpload(png:png,panel:panel,backupPNG:png,backupPanel:panel,expectedInventory:inventory,backupDirectory:directory)
 }
 /// Convert ordinary local PNG/JPEG into the panel's canonical six-color metadata.

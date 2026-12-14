@@ -16,6 +16,22 @@ struct MicProStudioRootView: View {
             }
         }
         .frame(minWidth: 920, idealWidth: 1080, minHeight: 620, idealHeight: 720)
+        .alert(
+            store.pendingGuardedAction?.actionTitle ?? "Microphone In Use",
+            isPresented: Binding(
+                get: { store.pendingGuardedAction != nil },
+                set: { if !$0 { store.cancelPendingGuardedAction() } }
+            )
+        ) {
+            Button("Continue Anyway", role: .destructive) {
+                store.confirmPendingGuardedAction()
+            }
+            Button("Cancel", role: .cancel) {
+                store.cancelPendingGuardedAction()
+            }
+        } message: {
+            Text("\(store.activeMicClientSummary) is currently capturing audio from Mic Pro.\n\n\(store.pendingGuardedAction?.warningDetail ?? "")")
+        }
         .toolbar {
             ToolbarItemGroup(placement: .primaryAction) {
                 if store.lc3Active {
@@ -52,16 +68,19 @@ struct MicProStudioRootView: View {
 
             Divider()
 
-            // Compact footer showing live device & battery heartbeat
+            // Compact footer showing live device, true Port 10 battery & Mic Guard heartbeat
             HStack(spacing: 8) {
                 Circle()
-                    .fill(store.bluetoothConnected ? Color.green : Color.secondary.opacity(0.4))
+                    .fill(
+                        store.isMicActiveInOtherApp
+                            ? Color.orange
+                            : (store.bluetoothConnected ? Color.green : Color.secondary.opacity(0.4))
+                    )
                     .frame(width: 8, height: 8)
                 VStack(alignment: .leading, spacing: 1) {
                     Text(store.bluetoothConnected ? "TX \(store.serialSuffix)" : "Disconnected")
                         .font(.caption.weight(.semibold))
-                    let batt = store.sppBatteryPercent ?? store.batteryPercent
-                    Text(batt.map { "\($0)% · \(store.lc3Active ? "48 kHz Live" : (store.port10Authorized ? "Authorized" : "Port 10 Ready"))" } ?? "Waiting for Mic Pro")
+                    Text(sidebarFooterSubtitle)
                         .font(.caption2.monospacedDigit())
                         .foregroundStyle(.secondary)
                         .lineLimit(1)
@@ -74,6 +93,16 @@ struct MicProStudioRootView: View {
         .navigationSplitViewColumnWidth(min: 195, ideal: 215, max: 250)
     }
 
+    private var sidebarFooterSubtitle: String {
+        if !store.bluetoothConnected {
+            return store.usbVolumeName.map { "USB · \($0)" } ?? "Bluetooth Offline"
+        }
+        let battText = store.batteryPercent.map { "\($0)%" } ?? "—"
+        if store.lc3Active { return "\(battText) · 48 kHz Live" }
+        if store.isMicActiveInOtherApp { return "\(battText) · Mic In Use" }
+        return "\(battText) · \(store.port10Authorized ? "Authorized" : "Port 10 Ready")"
+    }
+
     @ViewBuilder
     private func sidebarBadge(for section: StudioSection) -> some View {
         switch section {
@@ -84,10 +113,17 @@ struct MicProStudioRootView: View {
                 .padding(.horizontal, 6)
                 .padding(.vertical, 2)
                 .background(store.lc3Mode == .recording ? Color.red : Color.green, in: Capsule())
+        case .audio48k where store.isMicActiveInOtherApp:
+            Image(systemName: "exclamationmark.shield.fill")
+                .font(.caption2)
+                .foregroundStyle(.orange)
         case .settings where store.bluetoothConnected && !store.port10Authorized:
             Image(systemName: "lock.fill")
                 .font(.caption2)
                 .foregroundStyle(.orange)
+        case .eink where store.einkAutoSyncing:
+            ProgressView()
+                .controlSize(.mini)
         case .recordings where !store.recordings.isEmpty:
             Text("\(store.recordings.count)")
                 .font(.caption2.monospacedDigit())
@@ -118,7 +154,7 @@ struct MicProStudioRootView: View {
     private func bannerBar(text: String, isError: Bool) -> some View {
         HStack(spacing: 10) {
             Image(systemName: isError ? "exclamationmark.triangle.fill" : "checkmark.circle.fill")
-                .foregroundStyle(isError ? .red : .green)
+                .foregroundStyle(isError ? Color.red : Color.green)
             Text(text)
                 .font(.caption.weight(.medium))
                 .lineLimit(2)

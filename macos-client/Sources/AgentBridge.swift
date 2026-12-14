@@ -133,16 +133,16 @@ extension Probe {
         if interactiveTest == nil { interactiveTest = InteractiveSerialTest(probe:self) }
         interactiveTest?.startWallpaperBackup(id:id)
     }
-    @objc func blinkLights() { startAgentBlink(id: UUID().uuidString) }
-    func startAgentBlink(id: String, duration: TimeInterval = 2) {
+    @objc func blinkLights() { startAgentBlink(id: UUID().uuidString, duration: 0.18, cycles: 4) }
+    func startAgentBlink(id: String, duration: TimeInterval = 0.18, cycles: Int = 4) {
         guard !handoffSuppressed else { agentReply(id,["ok":false,"error":"handed_off; explicit return-to-mac required"]); return }
-        guard duration.isFinite, (0.2...3).contains(duration) else { agentReply(id, ["ok": false, "error": "duration must be 0.2–3 seconds"]); return }
+        guard duration.isFinite, (0.12...3).contains(duration), (1...6).contains(cycles) else { agentReply(id, ["ok": false, "error": "duration must be 0.12–3 seconds and cycles 1–6"]); return }
         guard serialPulse == nil, pulseWorkflow == nil, pending.isEmpty, settingsPhase == nil, !bluetoothOperation else {
             agentReply(id, ["ok": false, "error": "busy"]); return
         }
         guard primaryControlAvailable, peripheral == nil else { agentReply(id, ["ok": false, "error": "Connect Bluetooth audio and release BLE control first"]); return }
         if interactiveTest == nil { interactiveTest = InteractiveSerialTest(probe: self) }
-        interactiveTest?.startAgent(id: id, kind: .led, ledHold: duration)
+        interactiveTest?.startAgent(id: id, kind: .led, ledHold: duration, cycles: cycles)
     }
     func startAgentPulse(id: String) {
         guard !handoffSuppressed else { agentReply(id,["ok":false,"error":"handed_off; explicit return-to-mac required"]); return }

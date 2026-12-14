@@ -31,7 +31,9 @@ final class InteractiveSerialTest: NSObject, NSWindowDelegate, IOBluetoothRFCOMM
     var readPlan: AppControlReadPlan?
     var pulseRequested = false
     var requestedKind: AppControlPulsePlan.Kind = .noise
-    var requestedLEDHold: TimeInterval = 2
+    var requestedLEDHold: TimeInterval = 0.18
+    var requestedLEDCycles = 1
+    var appPulseError: String?
     var agentRequestID: String?
     var wallpaperRequested = false
     var uploadAction: String?
@@ -195,9 +197,9 @@ final class InteractiveSerialTest: NSObject, NSWindowDelegate, IOBluetoothRFCOMM
         guard busy else { agentRequestID = nil; wallpaperRequested = false; probe?.agentReply(id,["ok":false,"error":"control unavailable"]); return }
         open()
     }
-    func startAgent(id: String, kind: AppControlPulsePlan.Kind = .noise, ledHold: TimeInterval = 2) {
+    func startAgent(id: String, kind: AppControlPulsePlan.Kind = .noise, ledHold: TimeInterval = 0.18, cycles: Int = 1) {
         guard !busy else { probe?.agentReply(id, ["ok": false, "error": "busy"]); return }
-        agentRequestID = id; pulseRequested = true; requestedKind = kind; requestedLEDHold = ledHold; portSelector.selectItem(at: 2); holdMode.state = .off
+        agentRequestID = id; pulseRequested = true; requestedKind = kind; requestedLEDHold = ledHold; requestedLEDCycles = cycles; appPulseError = nil; portSelector.selectItem(at: 2); holdMode.state = .off
         start()
         guard busy else { agentRequestID = nil; pulseRequested = false; probe?.agentReply(id, ["ok": false, "error": "primary_control_unavailable"]); return }
         open() // User-requested production pulse has no experimental countdown or popup.
@@ -376,8 +378,21 @@ final class InteractiveSerialTest: NSObject, NSWindowDelegate, IOBluetoothRFCOMM
                 guard let identity = plan.identity else { close(); return }
                 wallpaperReadPlan = WallpaperReadPlan(identity:identity); wallpaperLastActivity = Date(); advanceWallpaper()
             } else if pulseRequested {
-                guard (requestedKind == .led || plan.more?[9] == 1), let identity = plan.identity, let original = (requestedKind == .led ? plan.more : plan.common),
-                      let pulse = try? AppControlPulsePlan(identity: identity, original: original, kind: requestedKind, ledHold: requestedLEDHold) else { note("Haptic feedback disabled or preflight failed"); close(); return }
+                if requestedKind == .noise {
+                    if plan.more?[9] != 1 {
+                        appPulseError = "Haptic Vibration Feedback is turned OFF in TX Settings."
+                        note(appPulseError!); close(); return
+                    }
+                    if plan.more?[6] == 3 {
+                        appPulseError = "Firmware locks AI Noise Reduction while Sound Pickup Direction is 'Super Pointing', so the NR-based vibration cue cannot fire. Switch pickup off Super Pointing or use Rapid LED Strobe."
+                        note(appPulseError!); close(); return
+                    }
+                }
+                guard let identity = plan.identity, let original = (requestedKind == .led ? plan.more : plan.common),
+                      let pulse = try? AppControlPulsePlan(identity: identity, original: original, kind: requestedKind, ledHold: requestedLEDHold, cycles: requestedLEDCycles) else {
+                    appPulseError = "Cue preflight failed"
+                    note(appPulseError!); close(); return
+                }
                 note("Original cue snapshot=" + original.map { String(format: "%02X", $0) }.joined())
                 appPulsePlan = pulse; advanceAppPulse()
             } else if telemetryCompletion != nil { close() }
@@ -416,7 +431,13 @@ final class InteractiveSerialTest: NSObject, NSWindowDelegate, IOBluetoothRFCOMM
                 if let assets = uploadAssets, plan.file != assets.png { throw ProtocolError.invalidSettings }
                 if let read = readPlan, let id = agentRequestID {
                     wallpaperBackupURL = try saveWallpaperBackup(plan:plan,readPlan:read,id:id)
-                    if let path = wallpaperBackupURL?.appendingPathComponent("original.png").path { UserDefaults.standard.set(path,forKey:"lastVerifiedWallpaperPNG") }
+                    if let path = wallpaperBackupURL?.appendingPathComponent("original.png").path {
+                        UserDefaults.standard.set(path, forKey: "lastVerifiedWallpaperPNG")
+                        if let inv = read.wallpaperInventory, inv.count == 50 {
+                            let md5Hex = inv.suffix(16).map { String(format: "%02x", $0) }.joined()
+                            UserDefaults.standard.set(md5Hex, forKey: "lastVerifiedWallpaperMD5")
+                        }
+                    }
                 }
                 if uploadAction == "wallpaper-restore", let directory = uploadAssets?.backupDirectory {
                     let url = directory.appendingPathComponent("manifest.json")
@@ -481,6 +502,7 @@ final class InteractiveSerialTest: NSObject, NSWindowDelegate, IOBluetoothRFCOMM
         }
         recordingsRequested = false; recordingDownloadFragment = nil; recordingDownloadStarted = nil; recordingDownloadID = nil; recordingDownloadPlan = nil
         if let id = agentRequestID, wallpaperRequested || uploadAction != nil {
+            probe?.wallpaperAutoSyncInFlight = false
             probe?.agentReply(id,["ok": wallpaperBackupURL != nil && closedConfirmed, "action":uploadAction ?? "wallpaper-backup", "backup_directory": wallpaperBackupURL?.path as Any? ?? NSNull(), "error": (wallpaperError ?? readPlan?.error ?? wallpaperUploadPlan?.error) as Any? ?? (wallpaperBackupURL != nil && closedConfirmed ? NSNull() : message) as Any, "hardware_readback_verified":wallpaperBackupURL != nil, "requires_verified_backup":true, "restoration_backup":uploadAssets?.backupDirectory.path as Any? ?? NSNull()])
             probe?.summaryLabel.stringValue = wallpaperBackupURL != nil ? "Display Operation Verified · File Saved" : "Display Operation Unconfirmed · Check Log"
             agentRequestID = nil
@@ -495,7 +517,7 @@ final class InteractiveSerialTest: NSObject, NSWindowDelegate, IOBluetoothRFCOMM
                                   "audio_data_continuity_verified": false,
                                   "transport_validation": "Channel 10 control verified; this call does not verify physical light/haptic or capture audio",
                                   "elapsed_seconds": started.map { Date().timeIntervalSince($0) } ?? 0,
-                                  "error": success ? NSNull() : (appPulsePlan?.error ?? message) as Any])
+                                  "error": success ? NSNull() : (appPulseError ?? appPulsePlan?.error ?? message) as Any])
             probe?.summaryLabel.stringValue = success ? "Cue Complete · Settings Restored · Audio Connected" : "Cue Unconfirmed · Check Log"
             agentRequestID = nil
         }
@@ -503,7 +525,7 @@ final class InteractiveSerialTest: NSObject, NSWindowDelegate, IOBluetoothRFCOMM
             telemetryCompletion = nil
             completion(readPlan?.state == .ready ? readPlan : nil)
         }
-        pulseRequested = false; requestedKind = .noise
+        pulseRequested = false; requestedKind = .noise; requestedLEDCycles = 1; appPulseError = nil
     }
     @objc func observe(_ sender: NSButton) { note(sender.tag == 0 ? "User: Audio Dropped" : "User: Audio Restored") }
     func windowWillClose(_ notification: Notification) { if busy { end("User closed test window; serial release requested") } }

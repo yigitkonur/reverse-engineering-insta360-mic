@@ -5,134 +5,340 @@ struct MicProMenuPopoverView: View {
     let onOpenStudio: (StudioSection?) -> Void
     let onQuit: () -> Void
 
+    private var canWriteTX: Bool {
+        store.bluetoothConnected && store.primaryControlAvailable && store.port10Authorized && !store.busy
+    }
+
     var body: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            // Top device status strip
-            HStack(spacing: 12) {
-                MicHardwareSilhouetteView(
-                    preview: store.deviceVerifiedWallpaper,
-                    connected: store.bluetoothConnected,
-                    recording: store.internalRecording,
-                    size: 62
-                )
+        VStack(alignment: .leading, spacing: 11) {
+            headerSection
+            Divider()
+            txCommandSection
+            Divider()
+            audioRoutingSection
+            Divider()
+            safeLC3MonitorSection
+            footerSection
+        }
+        .padding(14)
+        .frame(width: 364)
+        .alert(
+            store.pendingGuardedAction?.actionTitle ?? "Microphone In Use",
+            isPresented: Binding(
+                get: { store.pendingGuardedAction != nil },
+                set: { if !$0 { store.cancelPendingGuardedAction() } }
+            )
+        ) {
+            Button("Continue Anyway", role: .destructive) {
+                store.confirmPendingGuardedAction()
+            }
+            Button("Cancel", role: .cancel) {
+                store.cancelPendingGuardedAction()
+            }
+        } message: {
+            Text("\(store.activeMicClientSummary) is currently capturing audio from Mic Pro.\n\n\(store.pendingGuardedAction?.warningDetail ?? "")")
+        }
+    }
 
-                VStack(alignment: .leading, spacing: 3) {
-                    HStack(spacing: 6) {
-                        Text("Mic Pro \(store.serialSuffix)")
-                            .font(.headline)
-                        Spacer()
-                        let batt = store.sppBatteryPercent ?? store.batteryPercent
-                        Text(batt.map { "\($0)%" } ?? "—")
-                            .font(.title3.weight(.semibold).monospacedDigit())
+    private var headerSection: some View {
+        HStack(spacing: 12) {
+            MicHardwareSilhouetteView(
+                preview: store.deviceVerifiedWallpaper,
+                connected: store.bluetoothConnected,
+                recording: store.internalRecording,
+                size: 64
+            )
+
+            VStack(alignment: .leading, spacing: 3) {
+                HStack(alignment: .firstTextBaseline, spacing: 6) {
+                    Text("Mic Pro \(store.serialSuffix)")
+                        .font(.headline)
+                    if let fw = store.firmwareVersion {
+                        Text(fw)
+                            .font(.caption2.monospaced())
+                            .foregroundStyle(.secondary)
                     }
-                    Text(
-                        store.bluetoothConnected
-                            ? (store.sppBatteryPercent != nil ? "Live SPP · \(store.chargingLabel)" : (store.batteryIsCached ? "Connected · Cached battery" : store.chargingLabel))
-                            : (store.handoffSuppressed ? "Handed off to Phone" : "Bluetooth Disconnected")
-                    )
-                    .font(.caption)
-                    .foregroundStyle(store.bluetoothConnected ? Color.green : Color.secondary)
-                    .lineLimit(1)
+                    Spacer()
+                    Text(store.batteryPercent.map { "\($0)%" } ?? "—")
+                        .font(.title3.weight(.semibold).monospacedDigit())
+                }
 
-                    Text(store.activityText)
+                Text(
+                    store.bluetoothConnected
+                        ? (store.batteryIsPort10Live ? "Port 10 live · \(store.chargingLabel)" : (store.batteryIsCached ? "Connected · Cached battery" : store.chargingLabel))
+                        : (store.handoffSuppressed ? "Handed off to Phone" : "Bluetooth Disconnected")
+                )
+                .font(.caption)
+                .foregroundStyle(store.bluetoothConnected ? Color.green : Color.secondary)
+                .lineLimit(1)
+
+                if store.isMicActiveInOtherApp {
+                    Label("In use: \(store.activeMicClientSummary)", systemImage: "mic.badge.exclamationmark")
+                        .font(.caption2.weight(.medium))
+                        .foregroundStyle(.orange)
+                        .lineLimit(1)
+                } else {
+                    Text(store.einkAutoSyncing ? "Syncing E-Ink display…" : "No app actively capturing mic")
                         .font(.caption2)
                         .foregroundStyle(.secondary)
                         .lineLimit(1)
                 }
             }
+        }
+    }
 
-            Divider()
-
-            // Quick 48 kHz LC3 HD Audio strip
-            VStack(alignment: .leading, spacing: 6) {
-                HStack {
-                    Label("48 kHz LC3 HD Audio", systemImage: "waveform.badge.mic")
-                        .font(.caption.weight(.semibold))
-                        .foregroundStyle(.blue)
-                    Spacer()
-                    if store.lc3Active {
-                        Text(String(format: "%.1f dB", store.lc3RMSDB))
-                            .font(.caption2.monospacedDigit())
-                            .foregroundStyle(.green)
+    @ViewBuilder
+    private var txCommandSection: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            HStack {
+                Label("TX Live Controls", systemImage: "slider.horizontal.3")
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(.secondary)
+                Spacer()
+                if store.port10Authorized {
+                    Menu {
+                        ForEach(AudioProfilePreset.all) { preset in
+                            Button {
+                                store.applyAudioPreset(preset)
+                            } label: {
+                                Text("\(preset.name) — \(preset.subtitle)")
+                            }
+                        }
+                    } label: {
+                        Label("Presets", systemImage: "sparkles")
+                            .font(.caption)
                     }
+                    .menuStyle(.borderlessButton)
+                    .fixedSize()
+                    .disabled(!canWriteTX)
                 }
+            }
+
+            if !store.port10Authorized {
                 HStack(spacing: 8) {
-                    if store.lc3Active {
-                        Button(role: .destructive) {
-                            store.stopLC3Session()
-                        } label: {
-                            Label("Stop 48 kHz", systemImage: "stop.fill")
-                                .frame(maxWidth: .infinity)
-                        }
-                        .buttonStyle(.borderedProminent)
-                        .tint(.red)
-                        .controlSize(.small)
+                    Text(store.waitingForPowerButton ? "Press TX Power Button once…" : "Unlock live TX controls via Power Button")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                    Spacer()
+                    if store.waitingForPowerButton {
+                        Button("Cancel") { store.cancelPort10() }
+                            .controlSize(.small)
                     } else {
+                        Button("Authorize") { store.startPort10Authorize() }
+                            .buttonStyle(.borderedProminent)
+                            .controlSize(.small)
+                            .disabled(store.busy || !store.primaryControlAvailable)
+                    }
+                }
+            } else if let common = store.txCommon {
+                // Row 1: Mute + Onboard Rec + Input Gain
+                HStack(spacing: 8) {
+                    Button {
+                        store.setTXSetting(group: .txCommon, field: "mute", value: common.mute ? "off" : "on")
+                    } label: {
+                        Label(common.mute ? "Muted" : "Mute", systemImage: common.mute ? "mic.slash.fill" : "mic.fill")
+                            .frame(maxWidth: .infinity)
+                    }
+                    .buttonStyle(.bordered)
+                    .tint(common.mute ? .red : nil)
+                    .controlSize(.small)
+                    .disabled(!canWriteTX)
+
+                    Button {
+                        store.setTXSetting(group: .txCommon, field: "recording", value: common.recording ? "off" : "on")
+                    } label: {
+                        Label(common.recording ? "Rec ON" : "Onboard Rec", systemImage: common.recording ? "record.circle.fill" : "record.circle")
+                            .frame(maxWidth: .infinity)
+                    }
+                    .buttonStyle(.bordered)
+                    .tint(common.recording ? .red : nil)
+                    .controlSize(.small)
+                    .disabled(!canWriteTX)
+
+                    HStack(spacing: 3) {
                         Button {
-                            store.startLC3Monitor()
+                            let next = max(-12, common.gainDB - 1)
+                            if next != common.gainDB { store.setTXSetting(group: .txCommon, field: "gain_db", value: "\(next)") }
                         } label: {
-                            Label("Live Monitor", systemImage: "headphones")
-                                .frame(maxWidth: .infinity)
+                            Image(systemName: "minus")
                         }
                         .controlSize(.small)
-                        .disabled(store.busy || !store.liblc3Available || !store.sppPort12Available)
+                        .disabled(!canWriteTX || common.gainDB <= -12)
+                        .help("Decrease TX gain")
+
+                        Text("\(common.gainDB >= 0 ? "+" : "")\(common.gainDB)dB")
+                            .font(.caption.monospacedDigit().weight(.semibold))
+                            .frame(width: 40)
 
                         Button {
-                            store.lc3RecordDurationSeconds = 5
-                            store.startLC3Recording()
+                            let next = min(12, common.gainDB + 1)
+                            if next != common.gainDB { store.setTXSetting(group: .txCommon, field: "gain_db", value: "\(next)") }
                         } label: {
-                            Label("Rec 5s WAV", systemImage: "record.circle")
-                                .frame(maxWidth: .infinity)
+                            Image(systemName: "plus")
                         }
                         .controlSize(.small)
-                        .disabled(store.busy || !store.liblc3Available || !store.sppPort12Available)
+                        .disabled(!canWriteTX || common.gainDB >= 12)
+                        .help("Increase TX gain")
                     }
+                }
+
+                // Row 2: AI Noise Reduction & Voice Tone
+                HStack(spacing: 8) {
+                    VStack(alignment: .leading, spacing: 3) {
+                        Text(store.isSuperPointingActive ? "AI-NR (Locked: Super Pointing)" : "AI Noise Reduction")
+                            .font(.caption2)
+                            .foregroundStyle(store.isSuperPointingActive ? Color.orange : Color.secondary)
+                        Picker("AI Noise Reduction", selection: Binding(
+                            get: { common.noiseReduction },
+                            set: { val in
+                                guard val != common.noiseReduction else { return }
+                                store.setTXSetting(group: .txCommon, field: "noise_reduction", value: val)
+                            }
+                        )) {
+                            Text("Off").tag("off")
+                            Text("Weak").tag("weak")
+                            Text("Strong").tag("strong")
+                        }
+                        .labelsHidden()
+                        .pickerStyle(.segmented)
+                        .controlSize(.small)
+                        .disabled(!canWriteTX || store.isSuperPointingActive)
+                    }
+
+                    VStack(alignment: .leading, spacing: 3) {
+                        Text("Voice Tone")
+                            .font(.caption2)
+                            .foregroundStyle(.secondary)
+                        Picker("Voice Tone", selection: Binding(
+                            get: { common.tone },
+                            set: { val in
+                                guard val != common.tone else { return }
+                                store.setTXSetting(group: .txCommon, field: "tone", value: val)
+                            }
+                        )) {
+                            Text("Norm").tag("normal")
+                            Text("Full").tag("full")
+                            Text("Bright").tag("bright")
+                        }
+                        .labelsHidden()
+                        .pickerStyle(.segmented)
+                        .controlSize(.small)
+                        .disabled(!canWriteTX)
+                    }
+                }
+            } else {
+                HStack {
+                    Text("Loading TX settings…")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                    Spacer()
+                    Button("Refresh") { store.refreshTXSettings() }
+                        .controlSize(.small)
+                        .disabled(store.busy || !store.primaryControlAvailable)
+                }
+            }
+        }
+    }
+
+    private var audioRoutingSection: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Picker("Input", selection: Binding(
+                get: { store.selectedInputUID },
+                set: { store.selectSystemAudio(uid: $0, direction: .input) }
+            )) {
+                ForEach(store.inputDevices, id: \.uid) { dev in
+                    Text(dev.name).tag(dev.uid)
+                }
+            }
+            .controlSize(.small)
+            .disabled(store.busy)
+
+            Picker("Output", selection: Binding(
+                get: { store.selectedOutputUID },
+                set: { store.selectSystemAudio(uid: $0, direction: .output) }
+            )) {
+                ForEach(store.outputDevices, id: \.uid) { dev in
+                    Text(dev.name).tag(dev.uid)
+                }
+            }
+            .controlSize(.small)
+            .disabled(store.busy)
+        }
+    }
+
+    private var safeLC3MonitorSection: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            HStack {
+                Label("48 kHz LC3 Live Monitor", systemImage: "waveform.badge.mic")
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(.blue)
+                Spacer()
+                if store.lc3Active {
+                    Text(store.lc3Packets > 0 ? String(format: "%.1f dB · %d fr", store.lc3RMSDB, store.lc3Frames) : "Waiting for stream…")
+                        .font(.caption2.monospacedDigit())
+                        .foregroundStyle(store.lc3Packets > 0 ? Color.green : Color.orange)
+                } else if store.isMicActiveInOtherApp {
+                    Text("HFP active")
+                        .font(.caption2.weight(.medium))
+                        .foregroundStyle(.orange)
                 }
             }
 
-            // Independent macOS Audio Routing pickers
-            VStack(alignment: .leading, spacing: 6) {
-                Picker("Input", selection: Binding(
-                    get: { store.selectedInputUID },
-                    set: { store.selectSystemAudio(uid: $0, direction: .input) }
-                )) {
-                    ForEach(store.inputDevices, id: \.uid) { dev in
-                        Text(dev.name).tag(dev.uid)
+            HStack(spacing: 8) {
+                if store.lc3Active {
+                    Button(role: .destructive) {
+                        store.stopLC3Session()
+                    } label: {
+                        Label("Stop 48 kHz Stream", systemImage: "stop.fill")
+                            .frame(maxWidth: .infinity)
                     }
+                    .buttonStyle(.borderedProminent)
+                    .tint(.red)
+                    .controlSize(.small)
+                } else {
+                    Button {
+                        store.startLC3Monitor()
+                    } label: {
+                        Label(
+                            store.isMicActiveInOtherApp ? "Start Monitor (HFP Busy!)" : "Start Live 48 kHz Monitor",
+                            systemImage: store.isMicActiveInOtherApp ? "exclamationmark.shield" : "headphones"
+                        )
+                        .frame(maxWidth: .infinity)
+                    }
+                    .controlSize(.small)
+                    .disabled(store.busy || !store.liblc3Available || !store.sppPort12Available)
                 }
-                .controlSize(.small)
-                .disabled(store.busy)
 
-                Picker("Output", selection: Binding(
-                    get: { store.selectedOutputUID },
-                    set: { store.selectSystemAudio(uid: $0, direction: .output) }
-                )) {
-                    ForEach(store.outputDevices, id: \.uid) { dev in
-                        Text(dev.name).tag(dev.uid)
-                    }
+                Button {
+                    onOpenStudio(.audio48k)
+                } label: {
+                    Image(systemName: "waveform")
                 }
                 .controlSize(.small)
-                .disabled(store.busy)
+                .help("Open 48 kHz HD Audio Recorder & Meter in Studio")
             }
+        }
+    }
 
-            Divider()
-
-            // Quick tactile & navigation shortcuts
+    private var footerSection: some View {
+        VStack(spacing: 8) {
             HStack(spacing: 6) {
+                Button {
+                    store.triggerBlink()
+                } label: {
+                    Label("Strobe", systemImage: "lightbulb.max.fill")
+                }
+                .controlSize(.small)
+                .help("Flash status LEDs rapidly (4× burst) to locate mic")
+                .disabled(store.busy || !store.primaryControlAvailable)
+
                 Button {
                     store.triggerVibrate()
                 } label: {
                     Image(systemName: "iphone.radiowaves.left.and.right")
                 }
-                .help("Vibrate Mic Pro once")
-                .disabled(store.busy || !store.primaryControlAvailable)
-
-                Button {
-                    store.triggerBlink()
-                } label: {
-                    Image(systemName: "lightbulb.fill")
-                }
-                .help("Flash status LEDs")
+                .controlSize(.small)
+                .help(store.isSuperPointingActive ? "Unavailable while Super Pointing is active" : "Vibrate Mic Pro once")
                 .disabled(store.busy || !store.primaryControlAvailable)
 
                 Button {
@@ -147,7 +353,6 @@ struct MicProMenuPopoverView: View {
                     onOpenStudio(.eink)
                 } label: {
                     Label("E-Ink", systemImage: "photo")
-                        .frame(maxWidth: .infinity)
                 }
                 .controlSize(.small)
             }
@@ -178,7 +383,5 @@ struct MicProMenuPopoverView: View {
                 .foregroundStyle(.secondary)
             }
         }
-        .padding(14)
-        .frame(width: 344)
     }
 }

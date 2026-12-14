@@ -35,6 +35,10 @@ class Probe: NSObject, NSApplicationDelegate, CBCentralManagerDelegate, CBPeriph
     var telemetryError: String?
     var latestCommon: Data?
     var latestMore: Data?
+    var firmwareVersion: String?
+    var autoDeleteAfterTransfer: Bool?
+    var wallpaperAutoSyncInFlight = false
+    var lastAutoSyncAttemptAt = Date.distantPast
     var powerWindow: PowerDashboard?
     var powerMenuLabels = [String: NSMenuItem]()
     var powerHistory = [PowerObservation]()

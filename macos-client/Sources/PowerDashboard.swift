@@ -47,7 +47,8 @@ extension Probe {
         }
     }
     func pollRecordingIfNeeded(force: Bool = false) {
-        guard !handoffSuppressed, Date().timeIntervalSince(lastTelemetryAttempt) >= (force ? 5 : 30), primaryControlAvailable,
+        guard !handoffSuppressed, !deviceTransactionBusy,
+              Date().timeIntervalSince(lastTelemetryAttempt) >= (force ? 5 : 30), primaryControlAvailable,
               !bluetoothOperation, pulseWorkflow == nil, serialPulse == nil, settingsPhase == nil, pending.isEmpty,
               peripheral == nil, central?.isScanning != true else { return }
         lastTelemetryAttempt = Date()
@@ -62,6 +63,9 @@ extension Probe {
                     self.log("Battery read-only: level=\(reading.info.percent), power_type=\(reading.info.powerType)")
                 }
                 self.refreshBatteryDisplay()
+                if let inv = plan?.wallpaperInventory {
+                    self.scheduleAutoSyncWallpaperIfNeeded(inventory: inv)
+                }
             } else { self.batteryPowerReading = nil; self.telemetryError = "Device status query incomplete" }
             self.lastPowerUIAt = .distantPast; self.updatePowerUI()
         }

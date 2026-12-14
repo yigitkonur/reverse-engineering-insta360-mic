@@ -12,6 +12,8 @@ struct SwiftUIDiagnosticsView: View {
                     appPreferencesCard
                 }
 
+                advancedToolsCard
+
                 if store.codexEnabled {
                     codexCard
                 }
@@ -80,6 +82,11 @@ struct SwiftUIDiagnosticsView: View {
                 Text(store.serialSuffix)
                     .font(.caption.monospaced())
             }
+            LabeledContent("Firmware Version (0x1001)") {
+                Text(store.firmwareVersion ?? "Read on Port 10 sync")
+                    .font(.caption.monospaced())
+                    .foregroundStyle(.secondary)
+            }
             LabeledContent("Bluetooth MAC") {
                 Text(store.deviceAddress)
                     .font(.caption.monospaced())
@@ -90,6 +97,13 @@ struct SwiftUIDiagnosticsView: View {
                     .foregroundStyle(store.liblc3Available ? Color.secondary : Color.orange)
                     .lineLimit(1)
                     .truncationMode(.middle)
+            }
+            if let raw13 = store.sppTelemetryByte13 {
+                LabeledContent("SPP 0xF3[0x13] Raw Byte") {
+                    Text("\(raw13) (0x\(String(format: "%02X", raw13)))")
+                        .font(.caption.monospaced())
+                        .foregroundStyle(.secondary)
+                }
             }
             LabeledContent("App Version") {
                 Text("\(AppVersion.version) (\(AppVersion.revision))")
@@ -131,6 +145,35 @@ struct SwiftUIDiagnosticsView: View {
         }
         .padding(16)
         .frame(maxWidth: .infinity, alignment: .topLeading)
+        .background(Color(nsColor: .controlBackgroundColor), in: RoundedRectangle(cornerRadius: 12))
+        .overlay(
+            RoundedRectangle(cornerRadius: 12)
+                .strokeBorder(Color.primary.opacity(0.08), lineWidth: 1)
+        )
+    }
+
+    private var advancedToolsCard: some View {
+        HStack(spacing: 12) {
+            VStack(alignment: .leading, spacing: 3) {
+                Label("Bluetooth & Protocol Diagnostics", systemImage: "antenna.radiowaves.left.and.right")
+                    .font(.headline)
+                Text("Run read-only 60s BLE broadcast observation or inspect raw Bluetooth state without mutating settings.")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            }
+            Spacer()
+            Button {
+                store.toggleDiscoveryObservation()
+            } label: {
+                Label(store.discoveryScanActive ? "Stop BLE Scan" : "Observe BLE (60s)", systemImage: store.discoveryScanActive ? "stop.circle" : "wave.3.right")
+            }
+            .disabled(store.busy && !store.discoveryScanActive)
+
+            Button("Bluetooth Window…") {
+                store.probe?.showDiagnostic()
+            }
+        }
+        .padding(16)
         .background(Color(nsColor: .controlBackgroundColor), in: RoundedRectangle(cornerRadius: 12))
         .overlay(
             RoundedRectangle(cornerRadius: 12)
@@ -181,13 +224,26 @@ struct SwiftUIDiagnosticsView: View {
                 .controlSize(.small)
             }
 
-            ScrollView {
-                Text(store.recentLogLines.isEmpty ? "No log output yet." : store.recentLogLines)
-                    .font(.system(size: 11, design: .monospaced))
-                    .foregroundStyle(.secondary)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .textSelection(.enabled)
-                    .padding(10)
+            ScrollViewReader { proxy in
+                ScrollView {
+                    VStack(alignment: .leading, spacing: 0) {
+                        Text(store.recentLogLines.isEmpty ? "No log output yet." : store.recentLogLines)
+                            .font(.system(size: 11, design: .monospaced))
+                            .foregroundStyle(.secondary)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .textSelection(.enabled)
+                            .padding(10)
+                        Color.clear
+                            .frame(height: 1)
+                            .id("log-bottom")
+                    }
+                }
+                .onChange(of: store.recentLogLines) { _, _ in
+                    proxy.scrollTo("log-bottom", anchor: .bottom)
+                }
+                .onAppear {
+                    proxy.scrollTo("log-bottom", anchor: .bottom)
+                }
             }
             .frame(height: 240)
             .background(Color(nsColor: .textBackgroundColor), in: RoundedRectangle(cornerRadius: 8))

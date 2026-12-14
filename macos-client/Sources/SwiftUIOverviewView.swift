@@ -8,11 +8,19 @@ struct SwiftUIOverviewView: View {
             VStack(alignment: .leading, spacing: 18) {
                 heroCard
 
+                if store.isMicActiveInOtherApp {
+                    micGuardBanner
+                }
+
                 if store.bluetoothConnected && (!store.port10Authorized || store.waitingForPowerButton) {
                     port10AuthorizationBanner
                 }
 
                 quickJumpRow
+
+                if store.port10Authorized {
+                    audioPresetsStrip
+                }
 
                 HStack(alignment: .top, spacing: 16) {
                     audioRoutingCard
@@ -26,12 +34,20 @@ struct SwiftUIOverviewView: View {
 
     private var heroCard: some View {
         HStack(spacing: 22) {
-            MicHardwareSilhouetteView(
-                preview: store.deviceVerifiedWallpaper,
-                connected: store.bluetoothConnected,
-                recording: store.internalRecording,
-                size: 132
-            )
+            ZStack(alignment: .bottomTrailing) {
+                MicHardwareSilhouetteView(
+                    preview: store.deviceVerifiedWallpaper,
+                    connected: store.bluetoothConnected,
+                    recording: store.internalRecording,
+                    size: 132
+                )
+                if store.einkAutoSyncing {
+                    ProgressView()
+                        .controlSize(.small)
+                        .padding(6)
+                        .background(.ultraThinMaterial, in: Circle())
+                }
+            }
 
             VStack(alignment: .leading, spacing: 10) {
                 HStack(alignment: .firstTextBaseline, spacing: 10) {
@@ -43,9 +59,16 @@ struct SwiftUIOverviewView: View {
                         .padding(.horizontal, 8)
                         .padding(.vertical, 3)
                         .background(.quaternary, in: Capsule())
+                    if let fw = store.firmwareVersion {
+                        Text("FW \(fw)")
+                            .font(.caption.monospaced())
+                            .foregroundStyle(.secondary)
+                            .padding(.horizontal, 8)
+                            .padding(.vertical, 3)
+                            .background(.quaternary, in: Capsule())
+                    }
                 }
 
-                // Live transport & protocol capability pills
                 HStack(spacing: 8) {
                     statusPill(
                         store.bluetoothConnected ? "Bluetooth Connected" : "Bluetooth Disconnected",
@@ -68,11 +91,9 @@ struct SwiftUIOverviewView: View {
                 }
 
                 HStack(spacing: 24) {
-                    // Primary battery readout — prefer live SPP / Port 10 battery over stale macOS cache
                     VStack(alignment: .leading, spacing: 2) {
                         HStack(alignment: .firstTextBaseline, spacing: 6) {
-                            let displayedBattery = store.sppBatteryPercent ?? store.batteryPercent
-                            Text(displayedBattery.map { "\($0)%" } ?? "—")
+                            Text(store.batteryPercent.map { "\($0)%" } ?? "—")
                                 .font(.system(size: 32, weight: .semibold))
                                 .monospacedDigit()
                             if store.powerConnected {
@@ -89,9 +110,9 @@ struct SwiftUIOverviewView: View {
                         .frame(height: 44)
 
                     VStack(alignment: .leading, spacing: 4) {
-                        Label(store.activityText, systemImage: "mic.fill")
+                        Label(store.activityText, systemImage: store.isMicActiveInOtherApp ? "mic.badge.exclamationmark" : "mic.fill")
                             .font(.subheadline)
-                            .foregroundStyle(.primary)
+                            .foregroundStyle(store.isMicActiveInOtherApp ? Color.orange : Color.primary)
                         Label(store.recordingStatusText, systemImage: store.internalRecording ? "record.circle.fill" : "record.circle")
                             .font(.caption)
                             .foregroundStyle(store.internalRecording ? Color.red : Color.secondary)
@@ -113,11 +134,8 @@ struct SwiftUIOverviewView: View {
     }
 
     private var batterySubtitle: String {
-        if let spp = store.sppBatteryPercent {
-            if let mac = store.batteryPercent, store.batteryIsCached, mac != spp {
-                return "Live SPP telemetry (macOS cache: \(mac)%)"
-            }
-            return "Live SPP telemetry · \(store.chargingLabel)"
+        if store.batteryIsPort10Live {
+            return "Port 10 live (0x1005) · \(store.chargingLabel)"
         }
         if store.batteryIsCached {
             return "macOS cached · \(store.chargingLabel)"
@@ -125,15 +143,37 @@ struct SwiftUIOverviewView: View {
         return "\(store.batterySource ?? "Device") · \(store.chargingLabel)"
     }
 
+    private var micGuardBanner: some View {
+        HStack(spacing: 12) {
+            Image(systemName: "shield.lefthalf.filled.badge.checkmark")
+                .font(.title3)
+                .foregroundStyle(.orange)
+            VStack(alignment: .leading, spacing: 2) {
+                Text("Mic Guard Active · \(store.activeMicClientSummary) is capturing audio")
+                    .font(.subheadline.weight(.semibold))
+                Text("Port 10 settings & E-Ink stay safe, while disruptive actions (48 kHz LC3, Disconnect, Handoff) require explicit confirmation so your live audio isn't cut off.")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            }
+            Spacer()
+        }
+        .padding(12)
+        .background(Color.orange.opacity(0.10), in: RoundedRectangle(cornerRadius: 12))
+        .overlay(
+            RoundedRectangle(cornerRadius: 12)
+                .strokeBorder(Color.orange.opacity(0.30), lineWidth: 1)
+        )
+    }
+
     private var port10AuthorizationBanner: some View {
         HStack(spacing: 14) {
             Image(systemName: store.waitingForPowerButton ? "hand.tap.fill" : "key.radiowaves.forward.fill")
                 .font(.title2)
-                .foregroundStyle(store.waitingForPowerButton ? .blue : .orange)
+                .foregroundStyle(store.waitingForPowerButton ? Color.blue : Color.orange)
                 .frame(width: 32)
 
             VStack(alignment: .leading, spacing: 3) {
-                Text(store.waitingForPowerButton ? "Press the TX Power Button Once Now" : "Unlock All 18 TX Settings & Live Port 10 Telemetry")
+                Text(store.waitingForPowerButton ? "Press the TX Power Button Once Now" : "Unlock All 18 TX Settings & Auto-Sync E-Ink")
                     .font(.headline)
                 Text(
                     store.waitingForPowerButton
@@ -184,7 +224,7 @@ struct SwiftUIOverviewView: View {
 
             quickCard(
                 title: "All 18 TX Settings",
-                subtitle: store.txCommon != nil ? "Gain \(store.txCommon!.gainDB) dB · NR \(store.txCommon!.noiseReduction)" : "Gain, AI-NR, 32-bit float, tone",
+                subtitle: store.txCommon != nil ? "Gain \(store.txCommon!.gainDB >= 0 ? "+" : "")\(store.txCommon!.gainDB) dB · NR \(store.txCommon!.noiseReduction)" : "Gain, AI-NR, 32-bit float, tone",
                 icon: "slider.horizontal.3",
                 tint: .purple
             ) {
@@ -192,12 +232,53 @@ struct SwiftUIOverviewView: View {
             }
 
             quickCard(
-                title: "E-Ink Studio",
-                subtitle: "\(store.backups.count) backups · Images & text badge",
+                title: "E-Ink Studio 2.0",
+                subtitle: "\(store.backups.count) backups · Badges, QR & AI",
                 icon: "photo.artframe",
                 tint: .teal
             ) {
                 store.selectedSection = .eink
+            }
+        }
+    }
+
+    private var audioPresetsStrip: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            HStack {
+                Label("One-Click Audio Profiles", systemImage: "sparkles")
+                    .font(.subheadline.weight(.semibold))
+                Spacer()
+                if let active = store.activePresetName {
+                    Text("Applying \(active)…")
+                        .font(.caption)
+                        .foregroundStyle(.blue)
+                }
+            }
+            HStack(spacing: 10) {
+                ForEach(AudioProfilePreset.all) { preset in
+                    Button {
+                        store.applyAudioPreset(preset)
+                    } label: {
+                        VStack(alignment: .leading, spacing: 3) {
+                            Label(preset.name, systemImage: preset.icon)
+                                .font(.caption.weight(.semibold))
+                                .foregroundStyle(.primary)
+                            Text(preset.subtitle)
+                                .font(.caption2)
+                                .foregroundStyle(.secondary)
+                                .lineLimit(1)
+                        }
+                        .padding(10)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .background(Color(nsColor: .controlBackgroundColor), in: RoundedRectangle(cornerRadius: 10))
+                        .overlay(
+                            RoundedRectangle(cornerRadius: 10)
+                                .strokeBorder(Color.primary.opacity(0.08), lineWidth: 1)
+                        )
+                    }
+                    .buttonStyle(.plain)
+                    .disabled(store.busy || !store.primaryControlAvailable)
+                }
             }
         }
     }
@@ -285,38 +366,50 @@ struct SwiftUIOverviewView: View {
 
     private var tactileControlsCard: some View {
         VStack(alignment: .leading, spacing: 12) {
-            Label("Tactile Cues & Connection", systemImage: "dot.radiowaves.right")
+            Label("Find My Mic & Connection", systemImage: "dot.radiowaves.right")
                 .font(.headline)
-            Text("Port 10 haptic & LED pulses restore your original settings automatically.")
+            Text("Rapid LED strobe flashes status lights unmistakably and restores original state automatically.")
                 .font(.caption)
                 .foregroundStyle(.secondary)
 
             HStack(spacing: 10) {
                 Button {
-                    store.triggerVibrate()
+                    store.triggerBlink()
                 } label: {
-                    Label("Vibrate Once", systemImage: "iphone.radiowaves.left.and.right")
+                    Label("Strobe (\(store.strobeCycles)×)", systemImage: "lightbulb.max.fill")
                         .frame(maxWidth: .infinity)
                 }
+                .buttonStyle(.borderedProminent)
                 .disabled(store.busy || !store.primaryControlAvailable)
 
                 Button {
-                    store.triggerBlink()
+                    store.triggerVibrate()
                 } label: {
-                    Label(String(format: "Flash LEDs (%.1fs)", store.blinkDuration), systemImage: "lightbulb.fill")
+                    Label("Vibrate", systemImage: "iphone.radiowaves.left.and.right")
                         .frame(maxWidth: .infinity)
                 }
                 .disabled(store.busy || !store.primaryControlAvailable)
+                .help(store.isSuperPointingActive ? "Unavailable while Sound Pickup Direction is 'Super Pointing'" : "Trigger haptic cue via AI-NR toggle")
             }
 
             HStack(spacing: 10) {
-                Text("LED hold")
+                Text("Strobe bursts")
                     .font(.caption)
                     .foregroundStyle(.secondary)
-                Slider(value: $store.blinkDuration, in: 0.4...3.0, step: 0.2)
-                Text(String(format: "%.1fs", store.blinkDuration))
-                    .font(.caption.monospacedDigit())
-                    .frame(width: 34, alignment: .trailing)
+                Picker("Strobe bursts", selection: $store.strobeCycles) {
+                    Text("2×").tag(2)
+                    Text("4× Rapid").tag(4)
+                    Text("6× Long").tag(6)
+                }
+                .labelsHidden()
+                .pickerStyle(.segmented)
+                .controlSize(.small)
+            }
+
+            if store.isSuperPointingActive {
+                Label("Vibrate cue unavailable while 'Super Pointing' locks AI-NR — use Rapid LED Strobe.", systemImage: "info.circle")
+                    .font(.caption2)
+                    .foregroundStyle(.orange)
             }
 
             Divider()

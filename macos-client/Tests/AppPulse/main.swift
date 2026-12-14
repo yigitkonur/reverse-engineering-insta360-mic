@@ -57,4 +57,27 @@ for initial: UInt8 in [0,1] {
 }
 }
 assert((try? AppControlPulsePlan(identity: identity, original: original, ledHold: 4)) == nil)
-print("PASS: LED originally on/off, More-only write, 400ms/2s visibility gates and duration bounds, other eleven settings preserved, full restoration")
+let strobeMore = Data([1,1,1,0,1,1,3,0,0,1,1,1])
+let strobe = try! AppControlPulsePlan(identity: identity, original: strobeMore, kind: .led, ledHold: 0.16, cycles: 4)
+var t = Date(timeIntervalSince1970: 2000)
+func strobeReq(_ now: Date) -> Frame { var s = FrameStream(); return s.append(strobe.nextRequest(now: now)!)[0] }
+func strobeRep(_ q: Frame, _ v: Data? = nil) -> Frame {
+    Frame(command: q.command, sequence: 0, payload: q.payload.prefix(2) + Data([0]) + (v.map { identity + Data([0x12,0x10]) + $0 + Data([0,0,0]) } ?? Data()))
+}
+for cycle in 1...4 {
+    strobe.consume(strobeRep(strobeReq(t), strobeMore), now: t)
+    strobe.consume(strobeRep(strobeReq(t)), now: t)
+    strobe.consume(strobeRep(strobeReq(t), strobe.proposed), now: t)
+    assert(strobe.nextRequest(now: t.addingTimeInterval(0.05)) == nil)
+    t = t.addingTimeInterval(0.18)
+    strobe.consume(strobeRep(strobeReq(t), strobe.proposed), now: t)
+    strobe.consume(strobeRep(strobeReq(t)), now: t)
+    strobe.consume(strobeRep(strobeReq(t), strobeMore), now: t)
+    assert(strobe.completedCycles == cycle)
+    if cycle < 4 {
+        assert(strobe.state == .guardRead && strobe.nextRequest(now: t.addingTimeInterval(0.05)) == nil)
+        t = t.addingTimeInterval(0.18)
+    }
+}
+assert(strobe.state == .ready && strobe.restored && strobe.completedCycles == 4)
+print("PASS: LED originally on/off, 4-cycle rapid strobe, More-only write, visibility gates and duration bounds, other eleven settings preserved, full restoration")

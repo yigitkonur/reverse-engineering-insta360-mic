@@ -24,6 +24,7 @@ final class Port10DirectSession: NSObject, IOBluetoothRFCOMMChannelDelegate {
     var onCompleted: ((Mode, [String: Any]) -> Void)?
 
     private var identity: Data?
+    private var wallpaperInventory: Data?
     private var commonData: Data?
     private var moreData: Data?
     private var recAttrsData: Data?
@@ -102,6 +103,7 @@ final class Port10DirectSession: NSObject, IOBluetoothRFCOMMChannelDelegate {
         self.stream = FrameStream()
         self.pending = nil
         self.identity = nil
+        self.wallpaperInventory = nil
         self.commonData = nil
         self.moreData = nil
         self.recAttrsData = nil
@@ -197,6 +199,7 @@ final class Port10DirectSession: NSObject, IOBluetoothRFCOMMChannelDelegate {
             let serial = String(decoding: raw.dropFirst(16).prefix(while: { $0 != 0 }), as: UTF8.self)
             guard serial.hasSuffix(DeviceConfig.serialSuffix) else { finish(error: "serial_suffix_mismatch"); return }
             identity = raw
+            wallpaperInventory = body
             stage = "auth"
             send(0x100D, body: raw)
 
@@ -244,10 +247,13 @@ final class Port10DirectSession: NSObject, IOBluetoothRFCOMMChannelDelegate {
             send(0x1014, body: Data([0x17, 0x10, 0, 0]) + id)
 
         case "rec_attrs":
-            if status == 0, let id = identity, body.count == 55, body.prefix(32) == id,
-               little16(body, 32) == 0x1017, body.suffix(3) == Data([0, 0, 0]) {
-                recAttrsData = Data(body[34..<52])
+            if status == 0, let id = identity, body.count >= 38, body.prefix(32) == id, little16(body, 32) == 0x1017 {
+                let payloadEnd = body.count == 55 ? 52 : body.count
+                recAttrsData = Data(body[34..<payloadEnd])
                 lastRecAttrsData = recAttrsData
+                probe?.autoDeleteAfterTransfer = body[37] != 0
+            } else {
+                probe?.log("Port 10 0x1017 rec_attrs unexpected reply: status=\(status) len=\(body.count)")
             }
             stage = "battery"
             send(0x1005, body: Data())
@@ -258,6 +264,22 @@ final class Port10DirectSession: NSObject, IOBluetoothRFCOMMChannelDelegate {
                 if let b = batteryInfo {
                     probe?.batteryPowerReading = BatteryPowerReading(info: b, at: Date())
                     probe?.batteryLevel = b.percent
+                }
+            }
+            if probe?.firmwareVersion == nil {
+                stage = "version"
+                send(0x1001, body: Data())
+            } else {
+                finish(error: nil)
+            }
+
+        case "version":
+            if status == 0, body.count >= 32 {
+                let fw = String(decoding: body[16..<32].prefix(while: { $0 != 0 }), as: UTF8.self)
+                    .trimmingCharacters(in: .whitespacesAndNewlines)
+                if !fw.isEmpty {
+                    probe?.firmwareVersion = fw
+                    probe?.log("Port 10 firmware version: \(fw)")
                 }
             }
             finish(error: nil)
@@ -371,6 +393,9 @@ final class Port10DirectSession: NSObject, IOBluetoothRFCOMMChannelDelegate {
         if let probe = probe {
             probe.refreshBatteryDisplay()
             onCompleted?(finishedMode, reply)
+            if error == nil, let inv = wallpaperInventory {
+                probe.scheduleAutoSyncWallpaperIfNeeded(inventory: inv)
+            }
             Task { @MainActor in
                 probe.controlPanel?.update(probe: probe)
                 probe.menuPopover?.update(probe: probe)

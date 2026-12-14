@@ -129,6 +129,10 @@ final class LC3AudioSession: NSObject, IOBluetoothRFCOMMChannelDelegate {
             do { try writer.finalize() }
             catch { writeErr = error.localizedDescription }
             wavWriter = nil
+            // Never leave an empty 44-byte WAV header on disk if zero LC3 frames arrived.
+            if prevMode == .recording && frameCount == 0, let path = outputPath {
+                try? FileManager.default.removeItem(atPath: path)
+            }
         }
         decoder = nil
         let elapsed = startedAt.map { Date().timeIntervalSince($0) } ?? 0
@@ -136,7 +140,7 @@ final class LC3AudioSession: NSObject, IOBluetoothRFCOMMChannelDelegate {
             let r = sqrt(sumSqTotal / Double(sampleTotal))
             return r > 1e-6 ? 20.0 * log10(r) : -120.0
         }() : -120.0
-        let finalErr = error ?? writeErr
+        let finalErr = error ?? writeErr ?? (prevMode == .recording && frameCount == 0 ? "no_lc3_frames_received" : nil)
         lastError = finalErr
         if prevMode == .recording && frameCount > 0 && finalErr == nil, let path = outputPath {
             lastSavedURL = URL(fileURLWithPath: path)
@@ -264,6 +268,19 @@ final class LC3AudioSession: NSObject, IOBluetoothRFCOMMChannelDelegate {
     private func tick() {
         if opening, let openStarted = openStartedAt, Date().timeIntervalSince(openStarted) > 5.0 {
             stop(error: "rfcomm12_open_timeout")
+            return
+        }
+        // First-frame stall watchdog: if HFP SCO is held open by another app, TX stays in smiccall.adt and emits 0 LC3 frames.
+        if !opening, let started = startedAt, packetCount == 0, Date().timeIntervalSince(started) >= 3.0 {
+            let usage = PowerMonitor.usage(maxAge: 0)
+            let clients = (usage["active_input_client_names"] as? [String]) ?? []
+            let hfpBusy = (usage["mic_input_running"] as? Bool) == true
+            if hfpBusy {
+                let who = clients.isEmpty ? "another app" : clients.joined(separator: ", ")
+                stop(error: "No 48 kHz LC3 frames received — \(who) is holding classic Bluetooth HFP open. Switch that app off Mic Pro HFP (or route via BlackHole 2ch) and retry.")
+            } else {
+                stop(error: "No 48 kHz LC3 frames received within 3s — wake packet acknowledged but TX did not stream LC3.")
+            }
             return
         }
         if mode == .recording, let started = startedAt, let dur = targetDuration, Date().timeIntervalSince(started) >= dur {
