@@ -340,6 +340,8 @@ struct RecordingRow: Identifiable, Hashable {
     let name: String
     let format: String
     let transport: String
+    let sourceKind: String
+    let fileTime: UInt32
     let sizeBytes: Int
     let durationSeconds: Double
     let fileID: UInt32?
@@ -347,17 +349,29 @@ struct RecordingRow: Identifiable, Hashable {
     let relativePath: String?
     let usbRoot: String?
 
-    var sizeText: String {
-        sizeBytes > 0 ? MicStyle.bytes(sizeBytes) : "On export"
+    var isTranscodedWAV: Bool { sourceKind == "wav_transcode" }
+
+    var recordedDateText: String {
+        guard fileTime > 946_684_800 else { return "—" }
+        let date = Date(timeIntervalSince1970: TimeInterval(fileTime))
+        return Self.dateFormatter.string(from: date)
     }
 
     var durationText: String {
         durationSeconds > 0 ? MicStyle.time(durationSeconds) : "—"
     }
 
-    var sourceLabel: String {
-        transport == "usb" ? "USB" : "Bluetooth"
+    var transferLabel: String {
+        isTranscodedWAV ? "WAV → OGG" : "OGG"
     }
+
+    private static let dateFormatter: DateFormatter = {
+        let f = DateFormatter()
+        f.dateStyle = .short
+        f.timeStyle = .short
+        f.doesRelativeDateFormatting = true
+        return f
+    }()
 }
 
 struct BackupEntry: Identifiable, Hashable {
@@ -541,17 +555,17 @@ final class MicProStore {
     var outputDevices: [AudioDevice] = []
     var selectedInputUID = ""
     var selectedOutputUID = ""
-    var blackHoleOutputDevice: AudioDevice?
     private var audioObserver: AudioRoutingObserver?
 
     // Tactile Actions (Rapid 4-cycle LED strobe default)
     var strobeCycles = 4
     var strobeHoldSeconds: Double = 0.18
 
-    // 48 kHz LC3 HD Audio
+    // 48 kHz LC3 HD Audio + Native Core Audio Process Tap Virtual Microphone
     var liblc3Available = DynamicLC3Decoder.availableLibraryPath != nil
     var liblc3Path = DynamicLC3Decoder.availableLibraryPath
     var lc3Active = false
+    var lc3Opening = false
     var lc3Mode: LC3AudioSession.Mode = .idle
     var lc3Elapsed: TimeInterval = 0
     var lc3TargetDuration: TimeInterval?
@@ -569,7 +583,12 @@ final class MicProStore {
     var lc3MonitorWhileRecording = false
     var lc3LastSavedURL: URL?
     var lc3LastError: String?
+    var lc3LastRequestedMode: LC3AudioSession.Mode = .monitoring
     var lc3RecentTakes: [LocalTakeEntry] = []
+    var virtualMicSupported = CoreAudioVirtualMic.isSupported
+    var virtualMicActive = false
+    var virtualMicHearInHeadphones = false
+    var virtualMicError: String?
     var autoPlayTestClip: Bool = {
         if UserDefaults.standard.object(forKey: "autoPlayTestClip") == nil { return true }
         return UserDefaults.standard.bool(forKey: "autoPlayTestClip")
@@ -671,11 +690,13 @@ final class MicProStore {
     var libraryThumbnails: [String: NSImage] = [:]
     private var wallpaperLibrary: WallpaperLibrary?
 
-    // Recordings
-    var recordingTransport = "auto"
+    // Recordings (Bluetooth-only in Mac app UI)
+    var recordingTransport = "bluetooth"
     var recordingSearch = ""
     var recordings: [RecordingRow] = []
-    var recordingsSummary = "Choose Bluetooth or USB to browse on-device recordings."
+    var hasScannedRecordings = false
+    var recordingScanError: String?
+    var recordingsSummary = "Wireless Bluetooth export (originals stay on Mic Pro)"
     var recordingsStatus = ""
     var recordingRequestID: String?
     var recordingTransferActive = false
@@ -683,6 +704,7 @@ final class MicProStore {
     var recordingTransferMetrics = ""
     var recordingTransferCanCancel = false
     var lastExportedRecordingPath: String?
+    var isScanningRecordingList = false
 
     var isUSBAvailable: Bool {
         if usbVolumeName != nil { return true }
@@ -849,6 +871,13 @@ final class MicProStore {
                 self?.syncLC3State()
             }
         }
+        if probe.virtualMic == nil { probe.virtualMic = CoreAudioVirtualMic() }
+        probe.virtualMic?.onStateChange = { [weak self] in
+            Task { @MainActor in
+                self?.syncVirtualMicState()
+                self?.refreshAudioDevices()
+            }
+        }
         if probe.port10Session == nil { probe.port10Session = Port10DirectSession(probe: probe) }
         probe.port10Session?.onStateChange = { [weak self] stage, message in
             Task { @MainActor in
@@ -994,6 +1023,7 @@ final class MicProStore {
 
         refreshAudioDevices()
         syncLC3State()
+        syncVirtualMicState()
         syncTransferProgress()
 
         panelShortcutSelection = probe.panelShortcut?.selection ?? 0
@@ -1029,6 +1059,7 @@ final class MicProStore {
         liblc3Path = DynamicLC3Decoder.availableLibraryPath
         let wasActive = lc3Active
         lc3Active = session.active
+        lc3Opening = session.opening
         lc3Mode = session.mode
         lc3Elapsed = session.elapsedSeconds
         lc3TargetDuration = session.targetDuration
@@ -1049,10 +1080,18 @@ final class MicProStore {
             wasTimedRecordingActive = true
         }
 
-        if let err = session.lastError, err != lc3LastError {
-            setToolbarStatus(err, autoDismissSeconds: 5.0)
+        // Only echo HD Audio errors in the global toolbar when the user isn't already viewing HD Audio
+        // (avoids duplicating the exact same message in both toolbar and Signal Level card).
+        if let err = session.lastError, err != lc3LastError, selectedSection != .audio48k {
+            setToolbarStatus(err, autoDismissSeconds: 4.5)
         }
         lc3LastError = session.lastError
+
+        // If HD streaming stops completely while Virtual Mic was active, tear down the virtual mic cleanly
+        // so Zoom/Meet/OBS never hold onto a silent disconnected input device.
+        if wasActive && !session.active && probe?.virtualMic?.isActive == true {
+            probe?.virtualMic?.stop()
+        }
 
         if let saved = session.lastSavedURL, saved != lc3LastSavedURL {
             lc3LastSavedURL = saved
@@ -1069,10 +1108,78 @@ final class MicProStore {
         }
     }
 
+    func syncVirtualMicState() {
+        guard let vm = probe?.virtualMic else { return }
+        virtualMicActive = vm.isActive
+        virtualMicHearInHeadphones = vm.hearInHeadphones
+        virtualMicError = vm.lastError
+    }
+
+    func enableVirtualMic() {
+        guard let probe = probe else { return }
+        wireBackendCallbacks()
+        guard let vm = probe.virtualMic else { return }
+        do {
+            try vm.start(hearInHeadphones: virtualMicHearInHeadphones)
+            virtualMicError = nil
+            syncVirtualMicState()
+            refreshAudioDevices()
+            if probe.lc3Session?.active != true && sppPort12Available && liblc3Available {
+                startLC3Monitor(from: .studio)
+            }
+            setToolbarStatus("Virtual Microphone “\(CoreAudioVirtualMic.aggregateName)” ready")
+        } catch {
+            virtualMicError = error.localizedDescription
+            syncVirtualMicState()
+        }
+    }
+
+    func disableVirtualMic() {
+        probe?.virtualMic?.stop()
+        if probe?.lc3Session?.active == true && probe?.lc3Session?.mode == .monitoring {
+            probe?.lc3Session?.stop()
+        }
+        syncVirtualMicState()
+        syncLC3State()
+        refreshAudioDevices()
+        setToolbarStatus("Virtual Microphone disabled")
+    }
+
+    func setVirtualMicHearInHeadphones(_ enabled: Bool) {
+        virtualMicHearInHeadphones = enabled
+        probe?.virtualMic?.setHearInHeadphones(enabled)
+        syncVirtualMicState()
+    }
+
+    func setVirtualMicAsMacDefaultInput() {
+        selectSystemAudio(uid: CoreAudioVirtualMic.aggregateUID, direction: .input)
+    }
+
+    func openSystemAudioPrivacySettings() {
+        if let url = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_AudioCapture") {
+            NSWorkspace.shared.open(url)
+        }
+    }
+
+    func dismissLC3Error() {
+        probe?.lc3Session?.clearError()
+        lc3LastError = nil
+    }
+
+    func retryLastLC3Action() {
+        dismissLC3Error()
+        if lc3LastRequestedMode == .recording {
+            startLC3Recording(from: .studio)
+        } else {
+            startLC3Monitor(from: .studio)
+        }
+    }
+
     func refreshAudioDevices() {
         guard let all = try? AudioRouting.devices() else { return }
         inputDevices = all.filter { $0.inputChannels > 0 }
-        outputDevices = all.filter { $0.outputChannels > 0 }
+        // Never allow routing monitor playback back into our own Virtual Microphone aggregate device.
+        outputDevices = all.filter { $0.outputChannels > 0 && $0.uid != CoreAudioVirtualMic.aggregateUID }
         if let curIn = try? AudioRouting.current(.input),
            let match = inputDevices.first(where: { $0.id == curIn }) {
             selectedInputUID = match.uid
@@ -1081,7 +1188,6 @@ final class MicProStore {
            let match = outputDevices.first(where: { $0.id == curOut }) {
             selectedOutputUID = match.uid
         }
-        blackHoleOutputDevice = outputDevices.first(where: { $0.name.localizedCaseInsensitiveContains("BlackHole") })
     }
 
     func selectSystemAudio(uid: String, direction: AudioDirection) {
@@ -1203,6 +1309,7 @@ final class MicProStore {
         guard let probe = probe else { return }
         if probe.lc3Session == nil { probe.lc3Session = LC3AudioSession(probe: probe) }
         wireBackendCallbacks()
+        lc3LastRequestedMode = .recording
         if wavPlayer.isPlaying { wavPlayer.stop() }
         let dur: TimeInterval? = lc3RecordDurationSeconds > 0 ? TimeInterval(lc3RecordDurationSeconds) : nil
         wasTimedRecordingActive = dur != nil
@@ -1220,13 +1327,16 @@ final class MicProStore {
         guard let probe = probe else { return }
         if probe.lc3Session == nil { probe.lc3Session = LC3AudioSession(probe: probe) }
         wireBackendCallbacks()
+        lc3LastRequestedMode = .monitoring
         if wavPlayer.isPlaying { wavPlayer.stop() }
         probe.lc3Session?.startMonitor(id: nil, outputDeviceID: resolvedMonitorOutputDeviceID())
         syncLC3State()
     }
 
     func stopLC3Session() {
+        probe?.virtualMic?.stop()
         probe?.lc3Session?.stop()
+        syncVirtualMicState()
         syncLC3State()
         refreshRecentTakes()
     }
@@ -1535,10 +1645,18 @@ final class MicProStore {
     }
 
     func saveAIWorkerURL() {
-        UserDefaults.standard.set(aiWorkerURL.trimmingCharacters(in: .whitespacesAndNewlines), forKey: WallpaperAIClient.endpointDefaultsKey)
+        let trimmed = aiWorkerURL.trimmingCharacters(in: .whitespacesAndNewlines)
+        if trimmed.isEmpty {
+            UserDefaults.standard.removeObject(forKey: WallpaperAIClient.endpointDefaultsKey)
+        } else {
+            UserDefaults.standard.set(trimmed, forKey: WallpaperAIClient.endpointDefaultsKey)
+        }
     }
 
     func generateAIWallpaper() {
+        if aiWorkerURL.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            aiWorkerURL = WallpaperAIClient.defaultEndpoint
+        }
         saveAIWorkerURL()
         guard !aiGenerating else { return }
         if aiRateLimitCountdown > 0 {
@@ -1549,7 +1667,7 @@ final class MicProStore {
         aiError = nil
         einkStatusMessage = "Generating artwork…"
 
-        let endpoint = aiWorkerURL
+        let endpoint = aiWorkerURL.trimmingCharacters(in: .whitespacesAndNewlines)
         let prompt = aiPrompt
         let style = aiStyle
         let model = aiModel
@@ -1783,43 +1901,60 @@ final class MicProStore {
         backupThumbnails = thumbs
     }
 
-    // MARK: - Recordings Actions
+    // MARK: - Recordings Actions (Bluetooth Wireless)
 
     func refreshRecordings() {
-        guard let probe = probe, recordingRequestID == nil else { return }
-        if recordingTransport == "usb" && !isUSBAvailable {
-            recordings = []
-            recordingsSummary = "Mic Pro USB drive not connected"
+        guard probe != nil, recordingRequestID == nil else { return }
+        guard bluetoothConnected, primaryControlAvailable else {
+            recordingScanError = "Connect your Mic Pro over Bluetooth to list recordings."
             recordingsStatus = ""
             return
         }
         let id = UUID().uuidString
         recordingRequestID = id
         recordingTransferActive = true
+        isScanningRecordingList = true
+        recordingScanError = nil
         recordingTransferFraction = 0
         recordingTransferCanCancel = false
-        recordingsStatus = "Loading recordings…"
+        recordingsStatus = "Scanning Mic Pro over Bluetooth…"
         recordingTransferMetrics = ""
-        probe.startRecordingRequest(
-            id: id,
-            transport: recordingTransport,
-            usbRoot: UserDefaults.standard.string(forKey: "recordingUSBRoot")
-        )
+        dispatchBluetoothRecordingRequest(id: id, fileID: nil, fragment: nil)
     }
 
     func downloadRecording(_ row: RecordingRow) {
-        guard let probe = probe, recordingRequestID == nil else { return }
+        guard probe != nil, recordingRequestID == nil else { return }
+        guard let fid = row.fileID else { return }
+        if internalRecording {
+            recordingScanError = "Stop onboard recording on Mic Pro before transferring files over Bluetooth."
+            return
+        }
         let id = UUID().uuidString
         recordingRequestID = id
         recordingTransferActive = true
+        isScanningRecordingList = false
+        recordingScanError = nil
         recordingTransferFraction = 0
         recordingTransferCanCancel = false
-        recordingsStatus = "Exporting \(row.name)…"
+        recordingsStatus = row.isTranscodedWAV
+            ? "Preparing wireless transcode for \(row.name)…"
+            : "Exporting \(row.name) over Bluetooth…"
         recordingTransferMetrics = ""
-        if row.transport == "usb" {
-            probe.startRecordingRequest(id: id, transport: "usb", usbRoot: row.usbRoot, relative: row.relativePath)
-        } else {
-            probe.startRecordingRequest(id: id, fileID: row.fileID, fragment: row.fragment, transport: "bluetooth")
+        dispatchBluetoothRecordingRequest(id: id, fileID: fid, fragment: row.fragment)
+    }
+
+    /// Waits briefly (up to 3s) if a short background telemetry poll or Port 10 command is finishing,
+    /// then dispatches the Bluetooth recording list/download cleanly instead of failing with a transient "busy".
+    private func dispatchBluetoothRecordingRequest(id: String, fileID: UInt32?, fragment: UInt16?) {
+        Task { @MainActor [weak self] in
+            guard let self, let probe = self.probe else { return }
+            for _ in 0..<30 {
+                if self.recordingRequestID != id { return }
+                if !probe.deviceTransactionBusy { break }
+                try? await Task.sleep(nanoseconds: 100_000_000)
+            }
+            guard self.recordingRequestID == id else { return }
+            probe.startRecordingRequest(id: id, fileID: fileID, fragment: fragment, transport: "bluetooth")
         }
     }
 
@@ -1827,23 +1962,6 @@ final class MicProStore {
         guard let id = recordingRequestID, probe?.cancelRecordingTransfer(id) == true else { return }
         recordingsStatus = "Cancelling export…"
         recordingTransferCanCancel = false
-    }
-
-    func chooseUSBDrivePanel() {
-        let panel = NSOpenPanel()
-        panel.canChooseDirectories = true
-        panel.canChooseFiles = false
-        panel.allowsMultipleSelection = false
-        panel.directoryURL = URL(fileURLWithPath: "/Volumes")
-        panel.message = "Select the mounted Mic Pro USB drive (read-only)."
-        guard panel.runModal() == .OK, let url = panel.url else { return }
-        guard (try? USBRecordingStore(root: url)) != nil else {
-            presentStudioError(title: "Not a Mic Pro USB Drive", message: TransferError.invalidRoot.localizedDescription)
-            return
-        }
-        UserDefaults.standard.set(url.path, forKey: "recordingUSBRoot")
-        recordingTransport = "usb"
-        refreshRecordings()
     }
 
     func updateRecordingScanProgress(id: String, found: Int, details: Int, scanning: Bool) {
@@ -1896,50 +2014,59 @@ final class MicProStore {
             }
         }
         guard recordingRequestID == id else { return }
+        let wasListScan = isScanningRecordingList
         recordingRequestID = nil
         recordingTransferActive = false
+        isScanningRecordingList = false
         recordingTransferCanCancel = false
         if ok {
+            recordingScanError = nil
             if payload["action"] as? String == "recordings-list", let values = payload["items"] as? [[String: Any]] {
+                hasScannedRecordings = true
                 recordings = values.enumerated().map { idx, item in
                     let name = (item["name"] as? String) ?? "Recording \(idx + 1)"
                     let transport = (item["transport"] as? String) ?? "bluetooth"
+                    let sourceKind = (item["source_kind"] as? String) ?? "meeting_ogg"
+                    let ftime = (item["file_time"] as? NSNumber)?.uint32Value ?? 0
                     let rel = item["relative_path"] as? String
-                    let fid = (item["file_id"] as? NSNumber)?.uint32Value
-                    let rowID = rel ?? fid.map { "bt-\($0)" } ?? "\(transport)-\(idx)-\(name)"
+                    let fid = (item["file_id"] as? NSNumber)?.uint32Value ?? (ftime > 0 ? ftime : nil)
+                    let frag = (item["fragment_raw"] as? NSNumber)?.uint16Value
+                    let rowID = rel ?? "\(sourceKind)-\(fid ?? UInt32(idx))-\(frag ?? 0)-\(name)"
                     let size = (item["file_bytes"] as? NSNumber)?.intValue ?? 0
                     let dur = (item["duration_seconds"] as? NSNumber)?.doubleValue ?? (item["duration_raw"] as? NSNumber)?.doubleValue ?? 0
                     return RecordingRow(
                         id: rowID,
                         name: name,
-                        format: (item["format"] as? String) ?? "OGG",
+                        format: (item["format"] as? String) ?? (sourceKind == "wav_transcode" ? "WAV → OGG" : "OGG"),
                         transport: transport,
+                        sourceKind: sourceKind,
+                        fileTime: ftime,
                         sizeBytes: size,
                         durationSeconds: dur,
                         fileID: fid,
-                        fragment: (item["fragment_raw"] as? NSNumber)?.uint16Value,
+                        fragment: frag,
                         relativePath: rel,
                         usbRoot: item["usb_root"] as? String
                     )
-                }
-                let isUSB = payload["transport"] as? String == "usb"
-                let totalBytes = recordings.reduce(0) { $0 + $1.sizeBytes }
-                recordingsSummary = (isUSB ? "USB Drive" : "Bluetooth") + " · \(recordings.count) files" + (totalBytes > 0 ? " · \(MicStyle.bytes(totalBytes))" : "")
+                }.sorted { $0.fileTime > $1.fileTime }
+                recordingsSummary = recordings.isEmpty
+                    ? "Bluetooth · No recordings on Mic Pro"
+                    : "Bluetooth · \(recordings.count) recording\(recordings.count == 1 ? "" : "s") on Mic Pro"
                 recordingsStatus = ""
                 recordingTransferFraction = 0
                 recordingTransferMetrics = ""
             } else if let filePath = payload["file"] as? String {
                 lastExportedRecordingPath = filePath
                 recordingTransferFraction = 1
-                recordingsStatus = "Exported & verified. Original kept on Mic Pro."
+                recordingsStatus = "Exported & verified over Bluetooth. Original kept on Mic Pro."
                 setToolbarStatus("Exported \(URL(fileURLWithPath: filePath).lastPathComponent)")
             }
         } else {
-            let err = (payload["error"] as? String) ?? "Operation incomplete."
+            let err = (payload["error"] as? String) ?? "Bluetooth transfer incomplete."
+            recordingScanError = err
             recordingsStatus = err
-            if recordingTransport != "usb" || isUSBAvailable {
-                setToolbarStatus("Recordings: \(err)", autoDismissSeconds: 4.5)
-            }
+            if wasListScan { hasScannedRecordings = true }
+            setToolbarStatus("Recordings: \(err)", autoDismissSeconds: 4.5)
         }
     }
 

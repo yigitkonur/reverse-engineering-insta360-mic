@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { createWorkerHandler, buildEInkPrompt } from "../src/index.mjs";
+import { createWorkerHandler, buildEInkPrompt, IpRateLimiter } from "../src/index.mjs";
 
 // Minimal valid 1x1 transparent PNG
 const VALID_PNG_B64 =
@@ -173,4 +173,39 @@ test("buildEInkPrompt wraps user subject cleanly for all styles", () => {
   assert.ok(out.includes("pixel art"));
   assert.ok(out.includes("owl emblem"));
   assert.ok(out.includes("240x208"));
+});
+
+test("IpRateLimiter Durable Object enforces atomic 1 req/min/IP across distinct worker isolates", async () => {
+  const backingStores = new Map();
+  function makeDOBinding() {
+    return {
+      idFromName(name) { return name; },
+      get(id) {
+        if (!backingStores.has(id)) {
+          const kv = new Map();
+          backingStores.set(id, new IpRateLimiter({ storage: { get: async (k) => kv.get(k), put: async (k, v) => kv.set(k, v) } }, BASE_ENV));
+        }
+        return backingStores.get(id);
+      },
+    };
+  }
+  const envWithDO = { ...BASE_ENV, RATE_LIMITER_DO: makeDOBinding() };
+  let upstreamCalls = 0;
+  const mockFetch = async () => {
+    upstreamCalls += 1;
+    return new Response(JSON.stringify({ data: [{ b64_json: VALID_PNG_B64 }] }), { status: 200 });
+  };
+
+  // Two completely separate worker isolates sharing the same DO binding!
+  const isolateA = createWorkerHandler({ fetchFn: mockFetch });
+  const isolateB = createWorkerHandler({ fetchFn: mockFetch });
+
+  const r1 = await isolateA.fetch(makeRequest({ prompt: "jumping cat" }, { ip: "198.51.100.77" }), envWithDO);
+  assert.equal(r1.status, 200);
+  const r2 = await isolateB.fetch(makeRequest({ prompt: "second cat" }, { ip: "198.51.100.77" }), envWithDO);
+  assert.equal(r2.status, 429);
+  assert.equal(upstreamCalls, 1);
+  const body2 = await r2.json();
+  assert.equal(body2.code, "rate_limited");
+  assert.ok(body2.retry_after_seconds >= 1 && body2.retry_after_seconds <= 60);
 });

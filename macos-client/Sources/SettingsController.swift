@@ -97,12 +97,15 @@ final class Port10DirectSession: NSObject, IOBluetoothRFCOMMChannelDelegate {
     }
 
     /// Immediately releases any idle warm Port 10 RFCOMM channel before another transport opens.
-    func closeWarmChannel() {
+    /// Returns true if an open warm channel was actually closed (callers should allow ~250ms before reopening Port 10).
+    @discardableResult
+    func closeWarmChannel() -> Bool {
         warmIdleTimer?.invalidate()
         warmIdleTimer = nil
-        guard mode == .idle, let ch = channel else { return }
+        guard mode == .idle, let ch = channel else { return false }
         channel = nil
         _ = ch.close()
+        return true
     }
 
     private func scheduleWarmClose() {

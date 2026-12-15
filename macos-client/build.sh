@@ -19,7 +19,7 @@ done
 if [[ ${#SWIFT_EXTRA_ARGS[@]} -eq 0 && -d "/Library/Developer/CommandLineTools/SDKs/MacOSX26.5.sdk" ]]; then
   SWIFT_EXTRA_ARGS+=(-sdk "/Library/Developer/CommandLineTools/SDKs/MacOSX26.5.sdk")
 fi
-swiftc -O "${SWIFT_EXTRA_ARGS[@]}" -module-cache-path build/module-cache Sources/*.swift -framework AppKit -framework AudioToolbox -framework AVFoundation -framework Carbon -framework Charts -framework CoreBluetooth -framework CoreAudio -framework IOBluetooth -framework ServiceManagement -framework SwiftUI -o 'build/Mic Pro Probe.app/Contents/MacOS/MicProProbe'
+swiftc -O -j "$(sysctl -n hw.ncpu)" "${SWIFT_EXTRA_ARGS[@]}" -module-cache-path build/module-cache Sources/*.swift -framework AppKit -framework AudioToolbox -framework AVFoundation -framework Carbon -framework Charts -framework CoreBluetooth -framework CoreAudio -framework IOBluetooth -framework ServiceManagement -framework SwiftUI -o 'build/Mic Pro Probe.app/Contents/MacOS/MicProProbe'
 swiftc -module-cache-path build/module-cache Sources/DeviceConfig.swift Sources/SystemBattery.swift scripts/BatteryReader/main.swift -framework IOBluetooth -o 'build/Mic Pro Probe.app/Contents/MacOS/MicProBatteryReader'
 cat > 'build/Mic Pro Probe.app/Contents/Info.plist' <<'PLIST'
 <?xml version="1.0" encoding="UTF-8"?>
@@ -33,6 +33,7 @@ cat > 'build/Mic Pro Probe.app/Contents/Info.plist' <<'PLIST'
 <key>CFBundlePackageType</key><string>APPL</string>
 <key>NSBluetoothAlwaysUsageDescription</key><string>Connect to your Insta360 Mic Pro to read device telemetry, settings, audio stream, and manage E-Ink wallpapers.</string>
 <key>NSBluetoothPeripheralUsageDescription</key><string>Connect to your Insta360 Mic Pro to read device telemetry and settings.</string>
+<key>NSAudioCaptureUsageDescription</key><string>Mic Pro uses macOS Core Audio Taps to expose its 48 kHz wireless microphone stream as a native virtual microphone for Zoom, Google Meet, Chrome, and OBS.</string>
 </dict></plist>
 PLIST
 /usr/libexec/PlistBuddy -c "Add CFBundleShortVersionString string ${micpro_app_version}" 'build/Mic Pro Probe.app/Contents/Info.plist'

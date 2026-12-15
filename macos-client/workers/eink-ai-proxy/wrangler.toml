@@ -7,12 +7,14 @@ UPSTREAM_BASE_URL = "https://cliproxyapi.endpoints.lol/v1"
 DEFAULT_MODEL = "gpt-image-2.6-flare"
 RATE_LIMIT_WINDOW_SECONDS = "60"
 
-# Cloudflare Workers Rate Limiting binding: strictly 1 request per minute per client IP.
-[[unsafe.bindings]]
-name = "EINK_RATE_LIMITER"
-type = "ratelimit"
-namespace_id = "1001"
-simple = { limit = 1, period = 60 }
+# Atomic per-IP rate limiter (strictly 1 request per minute per client IP across all isolates).
+[[durable_objects.bindings]]
+name = "RATE_LIMITER_DO"
+class_name = "IpRateLimiter"
+
+[[migrations]]
+tag = "v1"
+new_sqlite_classes = ["IpRateLimiter"]
 
 # Set the secret via CLI (NEVER commit secrets to wrangler.toml):
 #   wrangler secret put IMAGE_API_KEY

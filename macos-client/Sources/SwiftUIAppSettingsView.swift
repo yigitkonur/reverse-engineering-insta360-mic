@@ -95,11 +95,32 @@ struct MicProAppSettingsView: View {
     private var aiArtworkTab: some View {
         Form {
             Section("Cloudflare Worker Endpoint") {
-                TextField("Worker URL", text: $store.aiWorkerURL, prompt: Text("https://micpro-eink-ai.<account>.workers.dev"))
+                TextField("Worker URL", text: $store.aiWorkerURL, prompt: Text(WallpaperAIClient.defaultEndpoint))
                     .onSubmit { store.saveAIWorkerURL() }
                     .onChange(of: store.aiWorkerURL) { _, _ in store.saveAIWorkerURL() }
 
-                Text("API keys are stored only as Cloudflare Worker secrets and never shipped inside the Mac app. Requests are rate-limited to 1 generation per minute per IP.")
+                HStack {
+                    Label(
+                        store.aiWorkerURL.trimmingCharacters(in: .whitespacesAndNewlines) == WallpaperAIClient.defaultEndpoint
+                            ? "Using built-in Mic Pro AI Worker"
+                            : "Using custom Worker endpoint",
+                        systemImage: "checkmark.seal.fill"
+                    )
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+
+                    Spacer()
+
+                    if store.aiWorkerURL.trimmingCharacters(in: .whitespacesAndNewlines) != WallpaperAIClient.defaultEndpoint {
+                        Button("Reset to Default") {
+                            store.aiWorkerURL = WallpaperAIClient.defaultEndpoint
+                            store.saveAIWorkerURL()
+                        }
+                        .controlSize(.small)
+                    }
+                }
+
+                Text("API keys are stored only as Cloudflare Worker secrets and never shipped inside the Mac app. Requests are strictly rate-limited to 1 generation per minute per IP.")
                     .font(.caption)
                     .foregroundStyle(.secondary)
             }

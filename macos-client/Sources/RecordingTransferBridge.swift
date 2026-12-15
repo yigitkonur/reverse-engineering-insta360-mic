@@ -13,6 +13,7 @@ extension Probe {
 
     func recordingTransferSnapshot() -> [String:Any]? {
         if let transfer = usbRecordingTransfer,transfer.isRunning { return transfer.snapshot }
+        if let ble = bleTransferSession, ble.active { return ble.snapshot }
         guard let controller = interactiveTest,controller.busy,controller.recordingsRequested,let id = controller.agentRequestID else { return nil }
         if let plan = controller.recordingDownloadPlan {
             return plan.progress.json().merging(["request_id":id,"transport":"bluetooth","can_cancel":controller.stage == "Open"]){a,_ in a}
@@ -21,6 +22,7 @@ extension Probe {
     }
     func cancelRecordingTransfer(_ target: String) -> Bool {
         if let transfer = usbRecordingTransfer,transfer.id == target,transfer.isRunning { transfer.cancel();return true }
+        if let ble = bleTransferSession, ble.id == target, ble.active { ble.cancel(); return true }
         if let controller = interactiveTest,controller.agentRequestID == target,controller.busy,controller.recordingsRequested,controller.stage == "Open" {
             controller.recordingCancelled=true;controller.recordingDownloadPlan?.cancel();controller.note("User cancelled recording download; closing control channel only without sending END or delete");controller.close();return true
         }
@@ -60,8 +62,34 @@ extension Probe {
             }
             return
         }
-        guard !bluetoothOperation,pulseWorkflow == nil,serialPulse == nil,pending.isEmpty,settingsPhase == nil,primaryControlAvailable,peripheral == nil else { agentReply(id,["ok":false,"error":"Connect Mic Pro via Bluetooth audio or select a connected USB recording drive."]);return }
-        if interactiveTest == nil { interactiveTest=InteractiveSerialTest(probe:self) }
-        interactiveTest?.startRecordings(id:id,fileID:fileID,fragment:fragment,maxBytes:maxBytes)
+        guard !bluetoothOperation, bleTransferSession?.active != true, port10Session?.active != true, lc3Session?.active != true, pulseWorkflow == nil, serialPulse == nil, pending.isEmpty, settingsPhase == nil, peripheral == nil else {
+            agentReply(id,["ok":false,"error":"Mic Pro is finishing another Bluetooth task. Please try again in a moment."]);return
+        }
+        if primaryControlAvailable {
+            if interactiveTest == nil { interactiveTest=InteractiveSerialTest(probe:self) }
+            interactiveTest?.startRecordings(id:id,fileID:fileID,fragment:fragment,maxBytes:maxBytes)
+            return
+        }
+        // When Classic BT is disconnected (e.g. Mic Pro is already in OPUS / BLE mode), allow BLE direct download & WAV restore.
+        if let fid = fileID {
+            startBLETransfer(id: id, fileID: fid, fragment: fragment, metadata: nil, identity: nil, isTranscode: true, maxBytes: maxBytes)
+            return
+        }
+        agentReply(id,["ok":false,"error":"Mic Pro is not connected over Bluetooth. Connect Mic Pro and try again."])
+    }
+
+    func startBLETransfer(id: String, fileID: UInt32, fragment: UInt16?, metadata: Data?, identity: Data?, isTranscode: Bool, maxBytes: Int) {
+        let session = BLETransferSession(
+            probe: self,
+            id: id,
+            fileID: fileID,
+            fragment: fragment,
+            metadata: metadata,
+            identity: identity,
+            isTranscode: isTranscode,
+            maxBytes: maxBytes
+        )
+        bleTransferSession = session
+        session.start()
     }
 }

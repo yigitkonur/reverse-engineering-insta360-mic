@@ -83,17 +83,67 @@ export function buildEInkPrompt(userPrompt, styleKey) {
 }
 
 /**
+ * Strongly-consistent per-IP Durable Object enforcing strictly 1 request per window per IP.
+ */
+export class IpRateLimiter {
+  constructor(ctx, env) {
+    this.ctx = ctx;
+    this.env = env;
+  }
+
+  async fetch(request) {
+    const rawUrl = typeof request === "string" ? request : request.url;
+    const url = new URL(rawUrl);
+    const windowSec = Math.max(10, Number(url.searchParams.get("window") || this.env?.RATE_LIMIT_WINDOW_SECONDS || 60));
+    const windowMs = windowSec * 1000;
+    const now = Date.now();
+
+    const lastAt = await this.ctx.storage.get("last_allowed_ms");
+    if (typeof lastAt === "number" && now - lastAt < windowMs) {
+      const remainingSec = Math.max(1, Math.ceil((windowMs - (now - lastAt)) / 1000));
+      return new Response(
+        JSON.stringify({ allowed: false, retryAfterSeconds: remainingSec }),
+        { status: 200, headers: { "Content-Type": "application/json" } }
+      );
+    }
+
+    await this.ctx.storage.put("last_allowed_ms", now);
+    return new Response(
+      JSON.stringify({ allowed: true, retryAfterSeconds: 0 }),
+      { status: 200, headers: { "Content-Type": "application/json" } }
+    );
+  }
+}
+
+/**
  * Create a testable Worker handler with injectable fetchFn, nowFn, and per-isolate fallback rate limiter.
  */
 export function createWorkerHandler({ fetchFn = fetch, nowFn = () => Date.now() } = {}) {
-  // Per-isolate fallback limiter (used in local dev/tests and as an extra guard alongside Cloudflare binding)
+  // Per-isolate fallback limiter (used in local dev/tests and as an extra guard alongside Durable Object)
   const fallbackWindows = new Map();
 
   async function checkRateLimit(ip, env) {
     const windowSec = Math.max(10, Number(env?.RATE_LIMIT_WINDOW_SECONDS || 60));
     const windowMs = windowSec * 1000;
 
-    // 1. Cloudflare Workers Rate Limiting binding (distributed at edge PoP)
+    // 1. Strongly-consistent Durable Object per-IP limiter (strict 1 req/min/IP globally)
+    if (env?.RATE_LIMITER_DO && typeof env.RATE_LIMITER_DO.idFromName === "function") {
+      try {
+        const stub = env.RATE_LIMITER_DO.get(env.RATE_LIMITER_DO.idFromName(`eink:${ip}`));
+        const res = await stub.fetch(new Request(`https://rate-limiter.internal/check?window=${windowSec}`));
+        if (res.ok) {
+          const outcome = await res.json();
+          return {
+            allowed: Boolean(outcome.allowed),
+            retryAfterSeconds: Number(outcome.retryAfterSeconds || windowSec),
+          };
+        }
+      } catch {
+        // Fall through to secondary limiters if DO binding throws unexpectedly
+      }
+    }
+
+    // 2. Optional Cloudflare Workers Rate Limiting binding
     if (env?.EINK_RATE_LIMITER && typeof env.EINK_RATE_LIMITER.limit === "function") {
       try {
         const outcome = await env.EINK_RATE_LIMITER.limit({ key: `eink:${ip}` });
@@ -105,7 +155,7 @@ export function createWorkerHandler({ fetchFn = fetch, nowFn = () => Date.now() 
       }
     }
 
-    // 2. Isolate sliding-window check (strictly 1 request per window per IP)
+    // 3. Isolate sliding-window check (strictly 1 request per window per IP)
     const now = nowFn();
     const lastAt = fallbackWindows.get(ip);
     if (lastAt !== undefined && now - lastAt < windowMs) {

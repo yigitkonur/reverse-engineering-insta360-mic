@@ -291,11 +291,24 @@ struct SwiftUIEInkStudioView: View {
                         }
                     }
                 }
-                if let aiErr = store.aiError {
+            }
+
+            if let aiErr = store.aiError {
+                HStack(spacing: 6) {
                     Label(aiErr, systemImage: "exclamationmark.triangle.fill")
-                        .font(.caption2)
+                        .font(.caption)
                         .foregroundStyle(.orange)
-                        .lineLimit(1)
+                        .lineLimit(2)
+                    Spacer(minLength: 4)
+                    Button {
+                        store.aiError = nil
+                    } label: {
+                        Image(systemName: "xmark.circle.fill")
+                            .foregroundStyle(.secondary)
+                    }
+                    .buttonStyle(.plain)
+                    .help("Dismiss error")
+                    .accessibilityLabel("Dismiss AI generation error")
                 }
             }
         }

@@ -5,7 +5,7 @@ extension Probe {
     var handoffSuppressed: Bool { handoffState.suppressAppConnections }
     var deviceTransactionBusy: Bool {
         meetingModeSession != nil || bluetoothOperation || pulseWorkflow != nil || serialPulse != nil || !pending.isEmpty || settingsPhase != nil ||
-        interactiveTest?.busy == true || recordingReader?.busy == true || usbRecordingTransfer != nil ||
+        interactiveTest?.busy == true || bleTransferSession?.active == true || recordingReader?.busy == true || usbRecordingTransfer != nil ||
         lc3Session?.active == true || port10Session?.active == true ||
         usbInventoryBusy || screenUI != nil || parallelTimer != nil || serialReadProbe
     }

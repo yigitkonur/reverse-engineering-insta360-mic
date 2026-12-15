@@ -299,6 +299,40 @@ extension Probe {
                 if sub == "stop" { lc3Session?.stop(id: id) }
                 else { lc3Session?.startMonitor(id: id) }
             }
+            else if action == "virtual-mic" {
+                let sub = (object["subaction"] as? String) ?? "status"
+                let hear = (object["hear"] as? Bool) ?? false
+                Task { @MainActor in
+                    if sub == "start" {
+                        self.studioStore.virtualMicHearInHeadphones = hear
+                        self.studioStore.enableVirtualMic()
+                    } else if sub == "stop" {
+                        self.studioStore.disableVirtualMic()
+                    }
+                    self.agentReply(id, [
+                        "ok": self.studioStore.virtualMicError == nil,
+                        "active": self.studioStore.virtualMicActive,
+                        "supported": self.studioStore.virtualMicSupported,
+                        "device_name": CoreAudioVirtualMic.aggregateName,
+                        "device_uid": CoreAudioVirtualMic.aggregateUID,
+                        "hear_in_headphones": self.studioStore.virtualMicHearInHeadphones,
+                        "error": self.studioStore.virtualMicError as Any? ?? NSNull(),
+                    ])
+                }
+            }
+            else if action == "ai-generate" {
+                let prompt = (object["prompt"] as? String) ?? ""
+                let styleRaw = (object["style"] as? String) ?? EInkAIStyle.boldIcon.rawValue
+                let modelRaw = (object["model"] as? String) ?? EInkAIModel.flare.rawValue
+                Task { @MainActor in
+                    self.studioStore.einkCreatorMode = .aiGenerate
+                    self.studioStore.aiPrompt = prompt
+                    if let st = EInkAIStyle(rawValue: styleRaw) { self.studioStore.aiStyle = st }
+                    if let md = EInkAIModel(rawValue: modelRaw) { self.studioStore.aiModel = md }
+                    self.studioStore.generateAIWallpaper()
+                    self.agentReply(id, ["ok": true, "started": true, "endpoint": self.studioStore.aiWorkerURL])
+                }
+            }
             else if action == "open-popover" {
                 Task { @MainActor in
                     self.openMenuBarExtraProgrammatically()

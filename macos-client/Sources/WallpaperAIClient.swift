@@ -72,10 +72,12 @@ struct EInkAIGenerationResult {
 /// and enforces strict 1 request / minute / IP rate limiting. Never stores API keys in the Mac app.
 enum WallpaperAIClient {
     static let endpointDefaultsKey = "einkAIWorkerURL"
+    static let defaultEndpoint = "https://micpro-eink-ai-proxy.yigit35.workers.dev"
 
     static var configuredEndpoint: String {
-        UserDefaults.standard.string(forKey: endpointDefaultsKey)?
+        let saved = UserDefaults.standard.string(forKey: endpointDefaultsKey)?
             .trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        return saved.isEmpty ? defaultEndpoint : saved
     }
 
     static func generate(

@@ -62,7 +62,9 @@ class Probe: NSObject, NSApplicationDelegate, CBCentralManagerDelegate, CBPeriph
     var serialStream = SerialPacketStream()
     var serialPulse: SerialPulse?
     var interactiveTest: InteractiveSerialTest?
+    var bleTransferSession: BLETransferSession?
     var lc3Session: LC3AudioSession?
+    var virtualMic: CoreAudioVirtualMic?
     var port10Session: Port10DirectSession?
     var usbRecordingTransfer: USBRecordingTransfer?
     var usbInventoryBusy = false
@@ -809,9 +811,11 @@ class Probe: NSObject, NSApplicationDelegate, CBCentralManagerDelegate, CBPeriph
     @objc func showDiagnostic() { window.makeKeyAndOrderFront(nil); NSApp.activate(ignoringOtherApps: true) }
     func teardownAllChannels() {
         lc3Session?.stop()
+        virtualMic?.stop()
         port10Session?.cancel()
         port10Session?.closeWarmChannel()
         interactiveTest?.close()
+        bleTransferSession?.cancel()
         recordingReader?.close()
         meetingModeSession?.cancel()
     }

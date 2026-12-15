@@ -41,8 +41,10 @@ final class LC3AudioSession: NSObject, IOBluetoothRFCOMMChannelDelegate {
     private var sumSqTotal: Double = 0
     private var sampleTotal: Int = 0
     private(set) var lastSummary: [String: Any]?
-    private var opening = false
+    private(set) var opening = false
     private var openStartedAt: Date?
+    private var busyWaitTimer: Timer?
+    private var busyWaitStartedAt: Date?
     private var lastPacketAt: Date?
     private var lastNotifyAt: Date = .distantPast
     private var configChangeObserver: NSObjectProtocol?
@@ -123,9 +125,17 @@ final class LC3AudioSession: NSObject, IOBluetoothRFCOMMChannelDelegate {
         restartAudioEngineIfNeeded()
     }
 
+    func clearError() {
+        lastError = nil
+        onLiveUpdate?()
+    }
+
     func stop(id: String? = nil, error: String? = nil) {
         timer?.invalidate()
         timer = nil
+        busyWaitTimer?.invalidate()
+        busyWaitTimer = nil
+        busyWaitStartedAt = nil
         opening = false
         let prevMode = mode
         mode = .idle
@@ -190,19 +200,60 @@ final class LC3AudioSession: NSObject, IOBluetoothRFCOMMChannelDelegate {
 
     private func startCommon(id: String?, mode: Mode, duration: TimeInterval?, wavPath: String?, monitor: Bool, outputDeviceID: AudioDeviceID?) {
         guard let probe = probe else { return }
-        probe.port10Session?.closeWarmChannel()
         guard !probe.handoffSuppressed else {
             lastError = "Microphone is handed off to your phone. Click Return to Mac first."
             if let id = id { probe.agentReply(id, ["ok": false, "error": "handed_off; return-to-mac required"]) }
             onLiveUpdate?()
             return
         }
-        guard !probe.deviceTransactionBusy else {
-            lastError = "Wait a moment for the current microphone command to finish."
-            if let id = id { probe.agentReply(id, ["ok": false, "error": "busy"]) }
+        // If a brief background telemetry poll or Port 10 command is finishing (~200-400ms),
+        // wait smoothly up to 3 seconds instead of rejecting the user's click immediately.
+        if probe.deviceTransactionBusy {
+            lastError = nil
+            opening = true
+            self.mode = mode
+            self.targetDuration = duration
+            self.outputPath = wavPath
+            self.selectedOutputDeviceID = outputDeviceID
+            self.monitorEnabled = monitor
+            self.requestID = id
+            busyWaitStartedAt = Date()
             onLiveUpdate?()
+            busyWaitTimer?.invalidate()
+            let waitTimer = Timer(timeInterval: 0.1, repeats: true) { [weak self] t in
+                guard let self, let probe = self.probe else { t.invalidate(); return }
+                if !self.opening { t.invalidate(); return }
+                if !probe.deviceTransactionBusy {
+                    t.invalidate()
+                    self.busyWaitTimer = nil
+                    self.busyWaitStartedAt = nil
+                    self.opening = false
+                    self.mode = .idle
+                    self.openPort12Now(id: id, mode: mode, duration: duration, wavPath: wavPath, monitor: monitor, outputDeviceID: outputDeviceID)
+                    return
+                }
+                if let started = self.busyWaitStartedAt, Date().timeIntervalSince(started) >= 3.0 {
+                    t.invalidate()
+                    self.busyWaitTimer = nil
+                    self.busyWaitStartedAt = nil
+                    self.opening = false
+                    self.mode = .idle
+                    self.requestID = nil
+                    self.lastError = "Another Bluetooth task is still running. Finish or cancel it, then click Retry."
+                    if let id = id { probe.agentReply(id, ["ok": false, "error": "busy"]) }
+                    self.onLiveUpdate?()
+                }
+            }
+            busyWaitTimer = waitTimer
+            RunLoop.main.add(waitTimer, forMode: .common)
             return
         }
+        openPort12Now(id: id, mode: mode, duration: duration, wavPath: wavPath, monitor: monitor, outputDeviceID: outputDeviceID)
+    }
+
+    private func openPort12Now(id: String?, mode: Mode, duration: TimeInterval?, wavPath: String?, monitor: Bool, outputDeviceID: AudioDeviceID?) {
+        guard let probe = probe else { return }
+        let closedWarm = probe.port10Session?.closeWarmChannel() == true
         guard let device = SystemBattery.device(), device.isConnected(),
               let services = device.services as? [IOBluetoothSDPServiceRecord],
               let spp = services.first(where: { $0.matchesUUID16(0x1101) }) else {
@@ -261,12 +312,19 @@ final class LC3AudioSession: NSObject, IOBluetoothRFCOMMChannelDelegate {
         self.onLiveUpdate?()
 
         probe.log("LC3 48kHz: opening RFCOMM port \(port) (\(mode.rawValue), monitor=\(monitor))")
-        var ch: IOBluetoothRFCOMMChannel?
-        let result = device.openRFCOMMChannelAsync(&ch, withChannelID: port, delegate: self)
-        self.channel = ch
-        if result != kIOReturnSuccess {
-            stop(id: id, error: String(format: "rfcomm12_open_failed_0x%08X", result))
-            return
+        let openAction = { [weak self] in
+            guard let self, self.opening else { return }
+            var ch: IOBluetoothRFCOMMChannel?
+            let result = device.openRFCOMMChannelAsync(&ch, withChannelID: port, delegate: self)
+            self.channel = ch
+            if result != kIOReturnSuccess {
+                self.stop(id: id, error: String(format: "rfcomm12_open_failed_0x%08X", result))
+            }
+        }
+        if closedWarm {
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.22, execute: openAction)
+        } else {
+            openAction()
         }
         if mode == .monitoring, let id = id {
             // Monitor stays running continuously; reply once channel opens (handled in openComplete).

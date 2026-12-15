@@ -14,7 +14,7 @@ jobs={
  'DiscoveryObserver':['DeviceConfig','DiscoveryObservationModel'],
  'Sidebar':['SidebarPresentation','EdgeDockIntent','DockMicAction','EdgeDockLayout'],
  'CodexQuota':['DeviceConfig','CodexQuota'],
- 'Transfers':['Protocol','WallpaperReadPlan','RecordingTransfers'],
+ 'Transfers':['Protocol','WallpaperReadPlan','RecordingTransfers','RecordingListPlan','RecordingSpool','RecordingDownloadPlan'],
  'LC3Audio':['Protocol','WallpaperReadPlan','LC3AudioCodec','TXSettingsCodec','AudioRouting'],
 }
 with tempfile.TemporaryDirectory(prefix='micpro-public-tests-') as temporary:

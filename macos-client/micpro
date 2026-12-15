@@ -15,6 +15,8 @@ ACTIONS = (
     'lc3-record',
     'lc3-monitor',
     'lc3-status',
+    'virtual-mic',
+    'ai-generate',
     'wallpaper-render',
     'wallpaper-backup',
     'wallpaper-upload',
@@ -39,7 +41,11 @@ parser.add_argument('--timeout', type=float, help='Authorization wait timeout in
 parser.add_argument('--seconds', type=float, help='48 kHz LC3 recording duration in seconds (1..300)')
 parser.add_argument('--out', help='Output file path for lc3-record or wallpaper-render')
 parser.add_argument('--monitor', action='store_true', help='Also play 48 kHz LC3 audio live while recording')
-parser.add_argument('--subaction', choices=('start', 'stop'), default='start', help='Action for lc3-monitor')
+parser.add_argument('--subaction', choices=('start', 'stop', 'status'), default='start', help='Action for lc3-monitor or virtual-mic')
+parser.add_argument('--hear', action='store_true', help='Also play audio locally while virtual-mic is active')
+parser.add_argument('--prompt', help='Prompt for ai-generate')
+parser.add_argument('--style', help='Style for ai-generate')
+parser.add_argument('--model', help='Model for ai-generate')
 parser.add_argument('--group', choices=('tx_common', 'tx_more'), help='Setting group for settings-set')
 parser.add_argument('--field', help='Setting field name for settings-set')
 parser.add_argument('--value', help='Proposed semantic value for settings-set')
@@ -127,8 +133,17 @@ if args.out:
     payload['out'] = str(Path(args.out).expanduser().resolve())
 if args.monitor:
     payload['monitor'] = True
-if args.action == 'lc3-monitor':
+if args.action in ('lc3-monitor', 'virtual-mic'):
     payload['subaction'] = args.subaction
+if args.action == 'virtual-mic' and args.hear:
+    payload['hear'] = True
+if args.action == 'ai-generate':
+    if args.prompt:
+        payload['prompt'] = args.prompt
+    if args.style:
+        payload['style'] = args.style
+    if args.model:
+        payload['model'] = args.model
 if args.action == 'settings-set':
     payload['group'] = args.group
     payload['field'] = args.field

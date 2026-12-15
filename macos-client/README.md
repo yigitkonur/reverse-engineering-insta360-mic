@@ -17,7 +17,7 @@ Nah. We're not doing that.
 ### 1. Receiver-Free **48 kHz / 96 kbps LC3** HD Bluetooth Audio + Real AI Noise Reduction
 - **The stock L:** Standard macOS Bluetooth HFP caps you at **16 kHz** and routes through `smiccall.adt` — meaning **zero** NPU AI noise reduction. To get 48 kHz, you normally had to carry and plug in the USB-C Receiver (RX).
 - **The unlock:** We cracked RFCOMM Port 12 (`FC EF FD F1` — Insta360's camera Direct Connect pipe). It streams 3 × 10 ms **48 kHz standard LC3** frames per 402-byte packet (CRC-16/X-25 checked) straight through `smicspp.adt`, which turns on the transmitter's **full NPU AI noise-reduction DSP**.
-- **What you get:** **3× the bandwidth** of macOS HFP, crispy AI-cleaned vocals, direct 48 kHz WAV recording (`./micpro lc3-record`), and live low-latency CoreAudio playback/routing (`./micpro lc3-monitor` — pipe it into BlackHole or headphones). Zero receiver dongle required. Dynamically loads Homebrew `liblc3` at runtime via `dlopen`.
+- **What you get:** **3× the bandwidth** of macOS HFP, crispy AI-cleaned vocals, direct 48 kHz WAV recording (`./micpro lc3-record`), live low-latency CoreAudio monitoring (`./micpro lc3-monitor`), and a native **macOS 14.2+ Core Audio Process Tap Virtual Microphone** (`Insta360 Mic Pro 48 kHz HD`) that Zoom, Google Meet, Chrome, Discord, and OBS can select directly — zero receiver dongle, zero BlackHole, zero third-party kernel drivers. Dynamically loads Homebrew `liblc3` at runtime via `dlopen`.
 
 ### 2. Full Desktop E-Ink Studio + Safe-As-Hell Live Wallpaper Uploads
 - **The stock L:** You can't touch the 1.22" 240×208 6-color Spectra E-Ink screen from macOS at all — phone app only. And raw protocol hacking is spicy because a live `BEGIN` erases display storage before the transfer finishes (no built-in rollback).
@@ -45,9 +45,9 @@ Nah. We're not doing that.
 - **The stock L:** Pairing a Bluetooth mic often drags macOS output into busted mono headset audio.
 - **The unlock:** Switch **Input** and **Output** devices independently right from the menu bar popover or Edge Dock. Keep your music/calls crisp on speakers or AirPods while the Mic Pro handles capture.
 
-### 6. Wireless Bluetooth OGG Export + Verified USB 32-Bit Float WAV Copy
-- **The stock L:** Insta360's docs swear wireless recording export doesn't exist.
-- **The unlock:** Firmware 2.x secretly supports wireless OGG listing & download over Bluetooth (`0x002A`/`0x101F`/`0x0035`/`0x0043`):
+### 6. Wireless Bluetooth WAV→OGG Export (Originals Preserved)
+- **The stock L:** Insta360's docs swear wireless recording export doesn't exist on Mac.
+- **The unlock:** Firmware 2.2+ supports both onboard WAV listing (`0x002A type=1` + `0x1035`) and live on-device WAV→OGG transcode streaming (`0x0035`/`0x0043`/`0x0038`) over Bluetooth LE GATT (with automatic Classic Bluetooth audio restore afterwards) plus meeting OGG export directly over Port 10:
   - Lists & pulls finished internal OGG recordings over Bluetooth with packet CRC-16 + OGG page CRC-32 validation, auto-resume (up to 8×), and a **mandatory `0x1017` auto-delete=OFF safety check** before AND after download so your originals are never nuked.
   - Plug TX in over USB-C? Browse and copy 32-bit float WAV/OGG files with streaming SHA-256 verification, live progress, cancel support, and zero writes to the mic's drive.
 

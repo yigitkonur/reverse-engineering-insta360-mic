@@ -26,7 +26,11 @@ enum PowerMonitor {
     }
     private static func readUsage() -> [String:Any] {
         guard let devices = try? AudioRouting.devices() else { return ["mic_input_running": NSNull(), "active_input_clients": NSNull()] }
-        let targets = Set(devices.filter { $0.name.contains(DeviceConfig.serialSuffix) && $0.inputChannels > 0 }.map { $0.id })
+        let targets = Set(devices.filter {
+            $0.name.contains(DeviceConfig.serialSuffix)
+                && $0.uid != CoreAudioVirtualMic.aggregateUID
+                && $0.inputChannels > 0
+        }.map { $0.id })
         var clients = [String]()
         var clientDataAvailable = false
         if #available(macOS 14.2, *), let processes = values(AudioObjectID(kAudioObjectSystemObject), kAudioHardwarePropertyProcessObjectList) {

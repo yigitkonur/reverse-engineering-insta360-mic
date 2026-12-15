@@ -25,6 +25,7 @@ final class InteractiveSerialTest: NSObject, NSWindowDelegate, IOBluetoothRFCOMM
     var recordingDownloadID: UInt32?
     var recordingDownloadPlan: RecordingDownloadPlan?
     var recordingDownloadURL: URL?
+    var recordingBLEHandoff: (id: String, fileID: UInt32, fragment: UInt16?, metadata: Data, identity: Data, maxBytes: Int)?
     var recordingActivity = Date()
     var recordingsRequested = false
     var recordingListPlan: RecordingListPlan?
@@ -122,7 +123,7 @@ final class InteractiveSerialTest: NSObject, NSWindowDelegate, IOBluetoothRFCOMM
         recordingDownloadMaxBytes=maxBytes
         guard !busy else { probe?.agentReply(id,["ok":false,"error":"busy"]); return }
         recordingCancelled=false;recordingDownloadFragment = fragment; recordingDownloadStarted = nil
-        recordingDownloadID = fileID; recordingDownloadURL = nil; recordingDownloadPlan = nil
+        recordingDownloadID = fileID; recordingDownloadURL = nil; recordingDownloadPlan = nil; recordingBLEHandoff = nil
         agentRequestID = id; recordingsRequested = true; pulseRequested = false
         portSelector.selectItem(at:2); holdMode.state = .on; start()
         guard busy else { recordingsRequested = false; agentRequestID = nil; probe?.agentReply(id,["ok":false,"error":"control unavailable"]); return }
@@ -142,10 +143,27 @@ final class InteractiveSerialTest: NSObject, NSWindowDelegate, IOBluetoothRFCOMM
         if plan.state == .failed { requestStarted = nil; close(); return }
         if plan.state == .ready {
             requestStarted = nil
-            if let id = recordingDownloadID {
-                guard let metadata = plan.selectedMetadata, little32(metadata,64) == id,
+            if let fid = recordingDownloadID {
+                guard let metadata = plan.selectedMetadata,
                       let identity = readPlan?.identity,
-                      let download = try? RecordingDownloadPlan(metadata:metadata,identity:identity,maxBytes:recordingDownloadMaxBytes), readPlan?.common?[0] == 0 else { note("Only completed listed recordings can be downloaded; skipping while recording is active"); close(); return }
+                      readPlan?.common?[0] == 0 else {
+                    note("Only completed listed recordings can be downloaded; stop onboard recording first")
+                    close()
+                    return
+                }
+                if plan.selectedIsTranscode, let id = agentRequestID {
+                    // FW 2.2.0.4 live WAV→OGG transcoding requires OPUS mode (rec_mode=1), which disconnects Classic BR/EDR.
+                    // Hand off cleanly to CoreBluetooth BLE GATT, which remains connected throughout transcode & restores WAV mode.
+                    recordingBLEHandoff = (id: id, fileID: fid, fragment: recordingDownloadFragment, metadata: metadata, identity: identity, maxBytes: recordingDownloadMaxBytes)
+                    note("WAV→OGG transcode requires BLE GATT on FW 2.2.0.4+; closing Port 10 and handing off to BLETransferSession")
+                    close()
+                    return
+                }
+                guard let download = try? RecordingDownloadPlan(metadata: metadata, identity: identity, isTranscode: false, maxBytes: recordingDownloadMaxBytes) else {
+                    note("Could not initialize recording download plan")
+                    close()
+                    return
+                }
                 download.onUpdate = { [weak self] in self?.advanceRecordingDownload() }
                 recordingDownloadPlan = download; recordingDownloadStarted = Date(); recordingActivity = Date(); advanceRecordingDownload()
             } else { close() }
@@ -205,7 +223,9 @@ final class InteractiveSerialTest: NSObject, NSWindowDelegate, IOBluetoothRFCOMM
         open() // User-requested production pulse has no experimental countdown or popup.
     }
     @objc func start() {
-        guard let probe = probe, !probe.handoffSuppressed, !busy, !probe.bluetoothOperation, probe.pulseWorkflow == nil, probe.serialPulse == nil,
+        guard let probe = probe, !probe.handoffSuppressed, !busy, !probe.bluetoothOperation,
+              probe.bleTransferSession?.active != true, probe.port10Session?.active != true, probe.lc3Session?.active != true,
+              probe.pulseWorkflow == nil, probe.serialPulse == nil,
               probe.peripheral == nil, (portSelector.selectedItem?.tag == 10 ? probe.primaryControlAvailable : probe.serialHapticAvailable) else { detail.stringValue = "Keep Mic Pro connected via audio Bluetooth and wait for other operations to finish."; return }
         guard PowerMonitor.usage()["mic_input_running"] as? Bool == true || ((acknowledgementProbe && portSelector.selectedItem?.tag == 11) || portSelector.selectedItem?.tag == 10) else {
             detail.stringValue = "Mic Pro input stream is not running. Re-enable voice input first, then click Start."; return
@@ -250,6 +270,7 @@ final class InteractiveSerialTest: NSObject, NSWindowDelegate, IOBluetoothRFCOMM
                 uploadWaitUntil = nil; wallpaperUploadPlan = nil; wallpaperRequested = true; readPlan = AppControlReadPlan(); requestStarted = nil; advanceReadPlan()
             }
             if let start = recordingDownloadStarted, Date().timeIntervalSince(start) > (recordingDownloadPlan?.deadlineSeconds ?? 180) { recordingDownloadPlan?.timeout(); advanceRecordingDownload() }
+            if let download = recordingDownloadPlan, download.advanceSettleIfReady() { advanceRecordingDownload() }
             if let download = recordingDownloadPlan, download.state != .verifying, Date().timeIntervalSince(recordingActivity) > 20 { recordingDownloadPlan?.timeout(); advanceRecordingDownload() }
             if wallpaperUploadPlan != nil, uploadWaitUntil == nil, Date().timeIntervalSince(wallpaperLastActivity) > 10 { wallpaperUploadPlan?.timeout(); advanceUpload() }
             if wallpaperReadPlan != nil, Date().timeIntervalSince(wallpaperLastActivity) > 10 { wallpaperReadPlan?.timeout(); advanceWallpaper() }
@@ -259,7 +280,7 @@ final class InteractiveSerialTest: NSObject, NSWindowDelegate, IOBluetoothRFCOMM
            stage == "Opening" || stage == "Closing" { end("Serial open or close timed out; close unconfirmed") }
     }
     func open() {
-        probe?.port10Session?.closeWarmChannel()
+        let closedWarm = probe?.port10Session?.closeWarmChannel() == true
         guard let device = SystemBattery.device(), let services = device.services as? [IOBluetoothSDPServiceRecord] else { end("Serial service unavailable"); return }
         let published = services.contains { record in
             var id: BluetoothRFCOMMChannelID = 0
@@ -271,6 +292,9 @@ final class InteractiveSerialTest: NSObject, NSWindowDelegate, IOBluetoothRFCOMM
         let id = testID
         DispatchQueue.global(qos: .userInitiated).async { [weak self] in
             guard let self = self else { return }
+            if closedWarm {
+                Thread.sleep(forTimeInterval: 0.28)
+            }
             var openedChannel: IOBluetoothRFCOMMChannel?
             let result = device.openRFCOMMChannelAsync(&openedChannel, withChannelID: port, delegate: self)
             DispatchQueue.main.async {
@@ -323,7 +347,7 @@ final class InteractiveSerialTest: NSObject, NSWindowDelegate, IOBluetoothRFCOMM
                 for frame in self.appStream.append(bytes) {
                     if frame.command != 0x43 { self.note(String(format: "Standard settings reply: cmd=%04X seq=%04X len=%d",frame.command,frame.sequence,frame.payload.count)) }
                     if let download = self.recordingDownloadPlan {
-                        if frame.command == 0x43 || frame.command == 0x35 || frame.command == 0x38 || frame.command == 0x39 || frame.command == 0x1014 { self.recordingActivity = Date() }
+                        if frame.command == 0x43 || frame.command == 0x35 || frame.command == 0x38 || frame.command == 0x39 || frame.command == 0x1014 || frame.command == 0x1015 || frame.command == 0x1034 { self.recordingActivity = Date() }
                         let previous = download.state
                         download.consume(frame)
                         if previous == .start, download.state == .receiving {
@@ -495,6 +519,22 @@ final class InteractiveSerialTest: NSObject, NSWindowDelegate, IOBluetoothRFCOMM
         note(message); channel?.setDelegate(nil); _ = channel?.close(); channel = nil
         probe?.bluetoothOperation = false; startButton.isEnabled = true; holdMode.isEnabled = true; portSelector.isEnabled = true; closeButton.isEnabled = false
         detail.stringValue = "If audio dropped, click “Audio Dropped”; when it returns, click “Audio Restored”. Note if voice input needed restarting."
+        let bleHandoff = recordingCancelled ? nil : recordingBLEHandoff
+        recordingBLEHandoff = nil
+        if let handoff = bleHandoff, recordingsRequested {
+            agentRequestID = nil
+            recordingsRequested = false; recordingDownloadFragment = nil; recordingDownloadStarted = nil; recordingDownloadID = nil; recordingDownloadPlan = nil
+            probe?.startBLETransfer(
+                id: handoff.id,
+                fileID: handoff.fileID,
+                fragment: handoff.fragment,
+                metadata: handoff.metadata,
+                identity: handoff.identity,
+                isTranscode: true,
+                maxBytes: handoff.maxBytes
+            )
+            return
+        }
         if let id = agentRequestID, recordingsRequested {
             let planPageSize = recordingListPlan?.pageSize ?? 20
             let success = !recordingCancelled && recordingListPlan?.state == .ready && closedConfirmed && (recordingDownloadID == nil || recordingDownloadURL != nil)
